@@ -37,16 +37,15 @@ test('observations form, API, values and role-specific sections', async (context
         assert.ok('error' in form.observationRequest({ ...valid, resultType, resultText: ' ' }))
       }
     })
-    await context.test('GET own vs selected patient, POST minimal payload with cookies/CSRF/signal', async () => {
+    await context.test('GET own vs selected patient, POST minimal payload with cookies/signal, no CSRF token', async () => {
       const calls: string[] = []
       const controller = new AbortController()
       globalThis.fetch = async (url, options) => {
         calls.push(`${options?.method} ${url}`)
         assert.equal(options?.credentials, 'include')
         assert.equal(options?.signal, controller.signal)
-        if (String(url).endsWith('/csrf')) return new Response(JSON.stringify({ token: 'synthetic', headerName: 'X-CSRF-TOKEN' }))
         if (options?.method === 'POST') {
-          assert.equal((options.headers as Record<string, string>)['X-CSRF-TOKEN'], 'synthetic')
+          assert.equal((options.headers as Record<string, string>)['X-CSRF-TOKEN'], undefined)
           assert.deepEqual(JSON.parse(String(options.body)), form.observationRequest(valid).request)
           return new Response(JSON.stringify(item), { status: 201 })
         }
@@ -58,7 +57,8 @@ test('observations form, API, values and role-specific sections', async (context
       assert.deepEqual(await api.createObservation('syn/p1', form.observationRequest(valid).request, options), item)
       assert.ok(calls[0].endsWith('/api/patients/me/observations'))
       assert.ok(calls[1].endsWith('/api/patients/syn%2Fp1/observations'))
-      assert.ok(calls[3].startsWith('POST '))
+      assert.equal(calls.length, 3)
+      assert.ok(calls[2].startsWith('POST '))
     })
     await context.test('duplicate guard, failed drafts, confirmed creation and cancellation', async () => {
       let release!: () => void
@@ -84,7 +84,6 @@ test('observations form, API, values and role-specific sections', async (context
       let posts = 0, confirmed = false, refreshFailed = false
       let refresh: Promise<unknown> = Promise.resolve()
       globalThis.fetch = async (url, options) => {
-        if (String(url).endsWith('/csrf')) return new Response(JSON.stringify({ token: 'test', headerName: 'X-CSRF-TOKEN' }))
         if (options?.method === 'POST') { posts++; return new Response(JSON.stringify(item), { status: 201 }) }
         return new Response('', { status: 503 })
       }

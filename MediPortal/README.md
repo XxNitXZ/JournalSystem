@@ -1,75 +1,63 @@
-# React + TypeScript + Vite
+# MediPortal
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The React + TypeScript frontend of MediNexus (Vite). It talks to the MediCore microservices — Identity, Clinical and
+Messaging — never to the old monolith.
 
-Currently, two official plugins are available:
+## How API calls reach the services
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+All calls go through `src/services/apiClient.ts` as **relative** paths (`/api/...`) on MediPortal's own origin, with
+`credentials: 'include'` so the JWT cookie (`medicore_token`: HttpOnly, SameSite=Strict) goes with them. There is no
+CSRF token and no API base URL.
 
-## React Compiler
+`npm run dev` and `npm run preview` forward the paths to the services (`apiProxy.ts`, used by `vite.config.ts`). In
+Kubernetes the Ingress does the same with the same prefixes (`docs/architecture.md` §8).
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+| Path prefix | Service | Local address |
+|---|---|---|
+| `/api/auth`, `/api/journal-access`, `/api/journal-access-requests`, `/api/health` | Identity | `http://localhost:8091` |
+| `/api/patients`, `/api/practitioners`, `/api/organizations` | Clinical | `http://localhost:8092` |
+| `/api/messages` | Messaging | `http://localhost:8093` |
 
-## Expanding the ESLint configuration
+Rules match whole path segments (`/api/journal-access` never catches `/api/journal-access-requests`), and nothing else
+is forwarded: `/internal/**` (service-to-service only), `/actuator/**` and unknown paths never reach a service. Because
+the browser only sees one origin, no CORS is needed. Other service addresses can be set in `.env.local` with
+`MEDIPORTAL_IDENTITY_URL`, `MEDIPORTAL_CLINICAL_URL` and `MEDIPORTAL_MESSAGING_URL` (see `.env.example`); they are read
+only by the Vite config and never built into the bundle.
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## Running locally (Windows PowerShell)
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+1. Start PostgreSQL: `.\infrastructure\database\start-postgres.ps1` (from the repository root).
+2. Start the three services, choosing the database explicitly:
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+   ```powershell
+   .\infrastructure\local\start-services.ps1 -Database test   # medinexus_test, local in-memory FHIR server
+   .\infrastructure\local\start-services.ps1 -Database dev    # medinexus_db (asks for confirmation), KTH FHIR server
+   ```
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+   The script reads `DB_PASSWORD` (and `JWT_SECRET`: from the shell, else `.env`, else random) without printing them, checks
+   the database read-only before starting, and stops all services with Ctrl+C. With `-Detach` it returns once the
+   services are healthy; stop them with `.\infrastructure\local\start-services.ps1 -Stop`.
+3. Start MediPortal:
 
-```
+   ```powershell
+   cd MediPortal
+   npm install
+   npm run dev      # http://localhost:5173
+   ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+## Scripts
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+| Command | What it does |
+|---|---|
+| `npm run dev` | Vite dev server with the API proxy |
+| `npm test` | All tests in `tests/` with `node:test`, one file at a time (`scripts/run-tests.mjs`) |
+| `npm run build` | Type check (`tsc -b`) and production build to `dist/` |
+| `npm run lint` | ESLint |
+| `npm run preview` | Serves `dist/` with the same API proxy |
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+The end-to-end HTTP regression with the real services (`infrastructure/local/run-http-regression.ps1`) and the manual
+browser checklist (`docs/manual-browser-checklist.md`) are described in `infrastructure/local/README.md`.
 
-```
+`npm test` starts the test runner from the real, natively cased path of the project. On Windows a terminal opened as
+`c:\...` instead of `C:\...` would otherwise make Node load React twice, and rendering tests fail with
+"Cannot read properties of null (reading 'useContext')".

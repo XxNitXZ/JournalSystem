@@ -18,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfEnvironmentVariable(named = "IDENTITY_DB_PASSWORD", matches = ".+")
 @SpringBootTest
 @Transactional
+// Never against medinexus_db or any other database: only the local test database (NIT-334).
+@EnabledIfEnvironmentVariable(named = "DB_URL", matches = "jdbc:postgresql://(localhost|127\\.0\\.0\\.1):5432/medinexus_test")
 class UserRepositoryIntegrationTest {
 
     @Autowired

@@ -1,10 +1,4 @@
 /// <reference types="vite/client" />
 
-interface ImportMetaEnv {
-  /** Base URL of the MediCore REST API, e.g. http://localhost:8080. */
-  readonly VITE_API_BASE_URL?: string
-}
-
-interface ImportMeta {
-  readonly env: ImportMetaEnv
-}
+// MediPortal reads no VITE_* variables: API calls are relative (`/api/...`) and the dev server forwards them to the
+// services (apiProxy.ts, docs/architecture.md §8).

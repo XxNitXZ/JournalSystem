@@ -32,6 +32,8 @@
         <module>services/identity</module>
         <!-- Messages between patients and doctors/staff (US-02.03). -->
         <module>services/messaging</module>
+        <!-- Patients, medical records and all FHIR access (US-02.02). NIT-332: the foundation; features in NIT-333. -->
+        <module>services/clinical</module>
     </modules>
 
     <properties>

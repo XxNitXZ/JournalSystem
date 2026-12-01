@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 
@@ -33,7 +34,10 @@ import com.medinexus.medicore.config.SecurityConfig;
 import com.medinexus.medicore.security.jwt.TestTokens;
 import com.medinexus.medicore.security.jwt.UserClaims;
 
-/** The Identity internal API I1–I2 as Messaging calls it (docs/architecture.md §13, NIT-336). */
+/**
+ * The Identity internal API: I1–I2 as Messaging calls it (docs/architecture.md §13, NIT-336), and the D5 endpoints
+ * Clinical calls (NIT-333).
+ */
 @WebMvcTest(IdentityInternalController.class)
 @Import(SecurityConfig.class)
 class IdentityInternalControllerTest {
@@ -132,6 +136,50 @@ class IdentityInternalControllerTest {
         String ids = LongStream.rangeClosed(1, IdentityInternalController.MAX_IDS + 1).mapToObj(Long::toString)
                 .collect(Collectors.joining(","));
         mvc.perform(asService(get("/internal/users").param("ids", ids))).andExpect(status().isBadRequest());
+        verifyNoInteractions(users);
+    }
+
+    // ---------- D5, for Clinical (NIT-333) ----------
+
+    @Test
+    void clinicianPractitionerIdsAreTheIdsLinkedToDoctorAndStaffAccounts() throws Exception {
+        when(users.findClinicianPractitionerIds()).thenReturn(List.of("p-a", "p-b"));
+        mvc.perform(asService(get("/internal/users/clinician-practitioner-ids")))
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"ids\":[\"p-a\",\"p-b\"]}", JsonCompareMode.STRICT));
+    }
+
+    @Test
+    void theLinkedPatientsContactIsEmailAndPhoneOnly() throws Exception {
+        User linked = account(8L, Role.PATIENT, "Ali", "Khan");
+        when(users.findByFhirPatientId("syn-patient-1")).thenReturn(Optional.of(linked));
+        mvc.perform(asService(get("/internal/users/by-fhir-patient/syn-patient-1/contact")))
+                .andExpect(status().isOk())
+                // Never the personnummer, password hash, names or FHIR ids.
+                .andExpect(content().json("{\"email\":\"PRIVATE@example.test\",\"phoneNumber\":\"PRIVATE-PHONE\"}",
+                        JsonCompareMode.STRICT));
+    }
+
+    @Test
+    void noContactForAnUnlinkedPatientOrANonPatientAccount() throws Exception {
+        when(users.findByFhirPatientId("syn-nobody")).thenReturn(Optional.empty());
+        mvc.perform(asService(get("/internal/users/by-fhir-patient/syn-nobody/contact")))
+                .andExpect(status().isNotFound()).andExpect(genericError());
+        when(users.findByFhirPatientId("syn-staff")).thenReturn(Optional.of(account(5L, Role.STAFF, "S", "T")));
+        mvc.perform(asService(get("/internal/users/by-fhir-patient/syn-staff/contact")))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void theD5EndpointsAreForServiceTokensOnlyAndCheckTheId() throws Exception {
+        for (String path : List.of("/internal/users/clinician-practitioner-ids",
+                "/internal/users/by-fhir-patient/syn-patient-1/contact")) {
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+            mvc.perform(get(path).cookie(TestTokens.cookieFor(
+                    new UserClaims(42L, "user@example.test", Role.DOCTOR, null, null, null, null))))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(asService(get("/internal/users/by-fhir-patient/bad_id/contact"))).andExpect(status().isBadRequest());
         verifyNoInteractions(users);
     }
 }

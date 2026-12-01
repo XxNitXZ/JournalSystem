@@ -102,10 +102,9 @@ class JwtCookieAuthenticationIntegrationTest {
         return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
-    /** POST the way MediPortal still does until NIT-338: fetch the no-op CSRF token, then send it as a header. */
+    /** POST the way MediPortal does since NIT-338: JSON with the session cookie only, no CSRF token. */
     private HttpResponse<String> mediPortalPost(HttpClient client, String path, String body) throws Exception {
-        var csrf = json.readTree(send(client, request("/api/auth/csrf").GET().build()).body());
-        return send(client, request(path).header(csrf.get("headerName").asString(), csrf.get("token").asString())
+        return send(client, request(path)
                 .header("Content-Type", "application/json")
                 .POST(body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body))
                 .build());

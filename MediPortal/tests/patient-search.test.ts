@@ -37,31 +37,27 @@ test('patient search API, results and error messages', async (context) => {
     const twins = [patient('fhir-a1', 'Anna', 'Testsson', '199001012385', '1990-01-01'),
       patient('fhir-a2', 'Anna', 'Testsson', '198506152381', '1985-06-15')]
 
-    await context.test('the query travels in a POST body with CSRF, never in the URL', async () => {
+    await context.test('the query travels in a POST body, never in the URL, without a CSRF token', async () => {
       const calls: string[] = []
       globalThis.fetch = async (url, options) => {
         calls.push(`${options?.method} ${String(url).slice(API_BASE_URL.length)}`)
         assert.equal(options?.credentials, 'include')
-        if (String(url).endsWith('/api/auth/csrf')) return new Response(JSON.stringify({ token: 't', headerName: 'X-CSRF-TOKEN' }))
+        assert.equal((options?.headers as Record<string, string>)['X-CSRF-TOKEN'], undefined)
         assert.deepEqual(JSON.parse(String(options?.body)), { query: '199001012385' })
         return new Response(JSON.stringify(twins.slice(0, 1)))
       }
       assert.deepEqual(await searchPatients('199001012385'), twins.slice(0, 1))
-      assert.deepEqual(calls, ['GET /api/auth/csrf', 'POST /api/patients/search'])
+      assert.deepEqual(calls, ['POST /api/patients/search'])
       assert.ok(calls.every((call) => !call.includes('199001012385')))
     })
 
     await context.test('error codes from the response body reach the messages', async () => {
-      globalThis.fetch = async (url) => String(url).endsWith('/api/auth/csrf')
-        ? new Response(JSON.stringify({ token: 't', headerName: 'X-CSRF-TOKEN' }))
-        : new Response(JSON.stringify({ code: 'TOO_MANY_RESULTS' }), { status: 422 })
+      globalThis.fetch = async () => new Response(JSON.stringify({ code: 'TOO_MANY_RESULTS' }), { status: 422 })
       await assert.rejects(searchPatients('Anna'), (error: unknown) =>
         error instanceof ApiError && error.status === 422 && error.code === 'TOO_MANY_RESULTS'
         && /refine your search/.test(patientSearchErrorMessage(error)))
       // Unexpected or empty bodies carry no code.
-      globalThis.fetch = async (url) => String(url).endsWith('/api/auth/csrf')
-        ? new Response(JSON.stringify({ token: 't', headerName: 'X-CSRF-TOKEN' }))
-        : new Response('{"code":"<script>"}', { status: 422 })
+      globalThis.fetch = async () => new Response('{"code":"<script>"}', { status: 422 })
       await assert.rejects(searchPatients('Anna'), (error: unknown) => error instanceof ApiError && error.code === undefined)
     })
 

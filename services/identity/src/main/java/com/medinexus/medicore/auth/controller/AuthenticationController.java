@@ -1,7 +1,5 @@
 package com.medinexus.medicore.auth.controller;
 
-import java.util.Map;
-
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -53,16 +51,6 @@ public class AuthenticationController {
     public ResponseEntity<UserDto> me(@AuthenticationPrincipal UserDto user, HttpServletResponse response) {
         return accountTokens.issue(user.id(), response).map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.status(401).build());
-    }
-
-    /**
-     * Temporary no-op for MediPortal, which still fetches a CSRF token before every POST and PATCH. The server no
-     * longer checks it (the token cookie is SameSite=Strict). Removed together with the client code in NIT-338.
-     */
-    @Deprecated(forRemoval = true)
-    @GetMapping("/csrf")
-    public Map<String, String> csrf() {
-        return Map.of("headerName", "X-CSRF-TOKEN", "token", "unused");
     }
 
     @ExceptionHandler(AuthenticationException.class)

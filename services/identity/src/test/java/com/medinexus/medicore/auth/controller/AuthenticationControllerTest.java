@@ -198,11 +198,12 @@ class AuthenticationControllerTest {
     }
 
     @Test
-    void theCsrfEndpointIsATemporaryNoOpForMediPortal() throws Exception {
-        // Removed in NIT-338; until then MediPortal fetches it before every POST/PATCH and sends the header.
-        mvc.perform(get("/api/auth/csrf"))
-                .andExpect(status().isOk())
-                .andExpect(content().json("{\"headerName\":\"X-CSRF-TOKEN\",\"token\":\"unused\"}"));
+    void theOldCsrfEndpointIsGone() throws Exception {
+        // NIT-338: MediPortal no longer fetches a CSRF token, so the no-op endpoint was removed. Like any unmatched
+        // route it is 401 without a session and 403 with one, never a token.
+        mvc.perform(get("/api/auth/csrf")).andExpect(status().isUnauthorized());
+        stored(Role.PATIENT, "Anna", "Testsson");
+        mvc.perform(get("/api/auth/csrf").cookie(login())).andExpect(status().isForbidden());
     }
 
     @Test

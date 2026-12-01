@@ -5,6 +5,7 @@ import Alert from '../../components/ui/Alert.tsx'
 import LoadingState from '../../components/ui/LoadingState.tsx'
 import PageHeader from '../../components/ui/PageHeader.tsx'
 import { ownRecordErrorMessage } from '../journalaccess/journalAccessText.ts'
+import { withRenewedRecordLink } from '../journalaccess/recordLink.ts'
 import PatientProfileView from '../patientmanagement/PatientProfileView.tsx'
 import { getOwnPatientRecord } from '../patientmanagement/patientService.ts'
 import type { PatientProfileDto } from '../patientmanagement/types.ts'
@@ -28,7 +29,8 @@ function MyMedicalRecordPage() {
 
   useEffect(() => {
     const controller = new AbortController()
-    getOwnPatientRecord({ signal: controller.signal })
+    // Right after an approval the session token may still lack the record link: renew it once, then retry once.
+    withRenewedRecordLink(getOwnPatientRecord, { signal: controller.signal })
       .then((record) => { if (!controller.signal.aborted) setState({ status: 'loaded', record }) })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) setState({ status: 'failed', message: ownRecordErrorMessage(failure) })

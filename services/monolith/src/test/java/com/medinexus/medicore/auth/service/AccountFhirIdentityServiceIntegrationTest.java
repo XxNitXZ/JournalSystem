@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Practitioner;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -34,6 +35,8 @@ import com.medinexus.medicore.fhir.client.FhirPractitionerClient;
 
 /** Real PostgreSQL updates and transaction boundaries; external FHIR reads are mocked. */
 @SpringBootTest
+// Never against medinexus_db or any other database: only the local test database (NIT-334).
+@EnabledIfEnvironmentVariable(named = "DB_URL", matches = "jdbc:postgresql://(localhost|127\\.0\\.0\\.1):5432/medinexus_test")
 class AccountFhirIdentityServiceIntegrationTest {
     @Autowired
     private AccountFhirIdentityService service;

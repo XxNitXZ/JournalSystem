@@ -95,34 +95,28 @@ test('Edit Patient: permissions, form, validation, API and errors', async (conte
       }
     })
 
-    await context.test('saving PATCHes only the gender with the version and a CSRF token', async () => {
+    await context.test('saving PATCHes only the gender with the version, without a CSRF token', async () => {
       const calls: { method: string; url: string; headers: Record<string, string>; body?: string }[] = []
       globalThis.fetch = async (url, options) => {
         calls.push({ method: String(options?.method), url: String(url),
           headers: options?.headers as Record<string, string>, body: options?.body as string | undefined })
         assert.equal(options?.credentials, 'include')
-        if (String(url).endsWith('/api/auth/csrf')) {
-          return new Response(JSON.stringify({ token: 'csrf-token', headerName: 'X-XSRF-TOKEN' }))
-        }
         return new Response(JSON.stringify({ ...profile, version: '3' }))
       }
       const request = { gender: 'FEMALE' }
       const result = await updatePatient('syn/upd 1', request, '2')
       assert.equal(result.version, '3')
       assert.deepEqual(calls.map((call) => `${call.method} ${call.url}`), [
-        `GET ${API_BASE_URL}/api/auth/csrf`,
         `PATCH ${API_BASE_URL}/api/patients/syn%2Fupd%201`,
       ])
-      assert.equal(calls[1].headers['If-Match'], '"2"')
-      assert.equal(calls[1].headers['X-XSRF-TOKEN'], 'csrf-token')
-      assert.equal(calls[1].headers['Content-Type'], 'application/json')
-      assert.deepEqual(JSON.parse(calls[1].body ?? ''), request)
+      assert.equal(calls[0].headers['If-Match'], '"2"')
+      assert.equal(calls[0].headers['X-XSRF-TOKEN'], undefined)
+      assert.equal(calls[0].headers['Content-Type'], 'application/json')
+      assert.deepEqual(JSON.parse(calls[0].body ?? ''), request)
     })
 
     await context.test('failed updates keep their status and code and are never reported as success', async () => {
-      globalThis.fetch = async (url) => String(url).endsWith('/api/auth/csrf')
-        ? new Response(JSON.stringify({ token: 't', headerName: 'X-XSRF-TOKEN' }))
-        : new Response(JSON.stringify({ code: 'VERSION_CONFLICT' }), { status: 409 })
+      globalThis.fetch = async () => new Response(JSON.stringify({ code: 'VERSION_CONFLICT' }), { status: 409 })
       await assert.rejects(updatePatient('syn-upd-1', { gender: 'MALE' }, '1'),
         (error: unknown) => error instanceof ApiError && error.status === 409 && error.code === 'VERSION_CONFLICT')
 

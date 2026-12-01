@@ -2,20 +2,20 @@
  * Minimal reusable client for the MediCore REST API, built on the native
  * fetch API.
  *
- * - Base URL: VITE_API_BASE_URL (see .env.example), default http://localhost:8080.
+ * - Relative paths (`/api/...`) on MediPortal's own origin. The Vite dev server
+ *   and `vite preview` forward them to Identity, Clinical or Messaging
+ *   (apiProxy.ts); in Kubernetes the Ingress does the same
+ *   (docs/architecture.md §8). With one origin the JWT cookie (HttpOnly,
+ *   SameSite=Strict) goes with every call and no CORS is involved.
+ * - No CSRF token: the services don't use one; the SameSite=Strict cookie
+ *   protects state-changing requests (docs/architecture.md §9).
  * - Non-2xx responses are rejected with an ApiError.
- * - Network failures (backend down, CORS rejection, abort) are not caught:
- *   the original error from fetch is propagated to the caller.
+ * - Network failures (backend down, abort) are not caught: the original error
+ *   from fetch is propagated to the caller.
  */
 
-const DEFAULT_API_BASE_URL = 'http://localhost:8080'
-
-function resolveBaseUrl(value: string | undefined): string {
-  const trimmed = value?.trim()
-  return (trimmed ? trimmed : DEFAULT_API_BASE_URL).replace(/\/+$/, '')
-}
-
-export const API_BASE_URL = resolveBaseUrl(import.meta.env.VITE_API_BASE_URL)
+/** Requests are relative to MediPortal's origin, so the base is empty; kept so callers and tests can build full URLs. */
+export const API_BASE_URL = ''
 
 /** Thrown when the backend answers with a non-successful HTTP status. */
 export class ApiError extends Error {
@@ -49,7 +49,7 @@ async function apiError(response: Response, url: string): Promise<ApiError> {
 export interface ApiRequestOptions {
   /** Lets the caller cancel the request, e.g. when a component unmounts. */
   signal?: AbortSignal
-  /** Extra request headers for POST and PATCH, e.g. If-Match; they never replace the CSRF or content headers. */
+  /** Extra request headers for POST and PATCH, e.g. If-Match; they never replace Accept or Content-Type. */
   headers?: Record<string, string>
 }
 
@@ -76,19 +76,17 @@ export function apiPost<T>(path: string, body: unknown, options: ApiRequestOptio
   return sendJson<T>('POST', path, body, options)
 }
 
-/** Partially updates a resource with JSON; same CSRF handling and errors as apiPost. */
+/** Partially updates a resource with JSON; same errors as apiPost. */
 export function apiPatch<T>(path: string, body: unknown, options: ApiRequestOptions = {}): Promise<T> {
   return sendJson<T>('PATCH', path, body, options)
 }
 
 async function sendJson<T>(method: 'POST' | 'PATCH', path: string, body: unknown, options: ApiRequestOptions): Promise<T> {
-  const csrf = await apiGet<{ token: string; headerName: string }>('/api/auth/csrf', options)
   const url = `${API_BASE_URL}${path}`
   const response = await fetch(url, {
     method,
     credentials: 'include',
-    headers: { ...options.headers, Accept: 'application/json', 'Content-Type': 'application/json',
-      [csrf.headerName]: csrf.token },
+    headers: { ...options.headers, Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     signal: options.signal,
   })

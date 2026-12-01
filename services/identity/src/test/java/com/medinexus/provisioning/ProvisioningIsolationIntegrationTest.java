@@ -20,6 +20,8 @@ import com.medinexus.medicore.auth.service.AccountFhirIdentityService;
         "medinexus.fhir.provisioning.account-id=42",
         "medinexus.fhir.provisioning.fhir-id=synthetic-1"
 })
+// Never against medinexus_db or any other database: only the local test database (NIT-334).
+@EnabledIfEnvironmentVariable(named = "DB_URL", matches = "jdbc:postgresql://(localhost|127\\.0\\.0\\.1):5432/medinexus_test")
 class ProvisioningIsolationIntegrationTest {
     @Autowired
     private ApplicationContext context;

@@ -11,7 +11,7 @@ export function listOwnDiagnoses(options?: ApiRequestOptions): Promise<Diagnosis
   return apiGet<Diagnosis[]>('/api/patients/me/conditions', options)
 }
 
-/** Records a diagnosis for the patient in the URL (DOCTOR and STAFF), with CSRF. Never retried automatically. */
+/** Records a diagnosis for the patient in the URL (DOCTOR and STAFF). Never retried automatically. */
 export function createDiagnosis(patientId: string, request: NewDiagnosisRequest,
   options?: ApiRequestOptions): Promise<Diagnosis> {
   return apiPost<Diagnosis>(`/api/patients/${encodeURIComponent(patientId)}/conditions`, request, options)

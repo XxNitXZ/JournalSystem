@@ -11,7 +11,7 @@ export function listOwnNotes(options?: ApiRequestOptions): Promise<ClinicalNote[
   return apiGet<ClinicalNote[]>('/api/patients/me/notes', options)
 }
 
-/** Writes a note for the patient in the URL (DOCTOR and STAFF), with CSRF. Never retried automatically. */
+/** Writes a note for the patient in the URL (DOCTOR and STAFF). Never retried automatically. */
 export function createClinicalNote(patientId: string, request: NewClinicalNoteRequest,
   options?: ApiRequestOptions): Promise<ClinicalNote> {
   return apiPost<ClinicalNote>(`/api/patients/${encodeURIComponent(patientId)}/notes`, request, options)

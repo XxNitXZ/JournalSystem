@@ -175,15 +175,12 @@ test('clinical notes: list, add form, validation, API and permissions', async (c
       assert.equal(await guard(async () => 'again'), 'again')
     })
 
-    await context.test('the API calls use the patient in the URL, the session and CSRF', async () => {
+    await context.test('the API calls use the patient in the URL and the session, no CSRF token', async () => {
       const calls: { method: string; url: string; headers: Record<string, string>; body?: string }[] = []
       globalThis.fetch = async (url, options) => {
         calls.push({ method: String(options?.method), url: String(url), headers: options?.headers as Record<string, string>,
           body: options?.body as string | undefined })
         assert.equal(options?.credentials, 'include')
-        if (String(url).endsWith('/api/auth/csrf')) {
-          return new Response(JSON.stringify({ token: 'csrf-token', headerName: 'X-XSRF-TOKEN' }))
-        }
         return new Response(JSON.stringify(options?.method === 'POST' ? notes[0] : notes),
           { status: options?.method === 'POST' ? 201 : 200 })
       }
@@ -194,11 +191,11 @@ test('clinical notes: list, add form, validation, API and permissions', async (c
       assert.deepEqual(calls.map((call) => `${call.method} ${call.url.slice(API_BASE_URL.length)}`), [
         'GET /api/patients/syn%2Fp%201/notes',
         'GET /api/patients/me/notes',
-        'GET /api/auth/csrf',
         'POST /api/patients/syn-patient-1/notes',
       ])
-      assert.equal(calls[3].headers['X-XSRF-TOKEN'], 'csrf-token')
-      assert.deepEqual(JSON.parse(calls[3].body ?? ''), request)
+      assert.equal(calls[2].headers['X-XSRF-TOKEN'], undefined)
+      assert.equal(calls[2].headers['X-CSRF-TOKEN'], undefined)
+      assert.deepEqual(JSON.parse(calls[2].body ?? ''), request)
     })
 
     await context.test('errors are explained without technical details; an unconfirmed save is not called failed', () => {

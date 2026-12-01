@@ -8,7 +8,6 @@ test('registration adopts only a session that MediCore started for the new accou
   try {
     const { registerAccount } = await server.ssrLoadModule('/src/features/auth/registrationService.ts')
     const { ApiError, API_BASE_URL } = await server.ssrLoadModule('/src/services/apiClient.ts')
-    const csrf = () => new Response(JSON.stringify({ token: 'csrf-token', headerName: 'X-CSRF-TOKEN' }))
 
     function mockServer(register: () => Response, me: () => Response | Promise<Response>) {
       const calls: string[] = []
@@ -16,7 +15,6 @@ test('registration adopts only a session that MediCore started for the new accou
         const path = String(url).slice(API_BASE_URL.length)
         calls.push(`${options?.method} ${path}`)
         assert.equal(options?.credentials, 'include')
-        if (path === '/api/auth/csrf') return csrf()
         if (path === '/api/auth/register') return register()
         if (path === '/api/auth/me') return me()
         throw new Error(`unexpected ${path}`)
@@ -31,7 +29,7 @@ test('registration adopts only a session that MediCore started for the new accou
       const calls = mockServer(() => new Response(JSON.stringify(patient), { status: 201 }),
         () => new Response(JSON.stringify(patient)))
       assert.deepEqual(await registerAccount(request), { account: patient, session: patient })
-      assert.deepEqual(calls, ['GET /api/auth/csrf', 'POST /api/auth/register', 'GET /api/auth/me'])
+      assert.deepEqual(calls, ['POST /api/auth/register', 'GET /api/auth/me'])
     })
 
     for (const role of ['DOCTOR', 'STAFF']) {

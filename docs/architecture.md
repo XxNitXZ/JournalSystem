@@ -13,6 +13,9 @@ the services depend on each other. It is built up during EPIC-01:
 | Repository layout and Maven modules | NIT-788 | ✅ [§11](#11-repository-layout-and-maven-modules) |
 | Internal API Clinical → Identity (C1–C4) | NIT-330 | ✅ [§12](#12-internal-api-clinical-endpoints-used-by-identity) |
 | Internal API Identity → Messaging (I1–I2) | NIT-336 | ✅ [§13](#13-internal-api-identity-endpoints-used-by-messaging) |
+| Clinical service: D1, D3, D5 and C1–C4 moved | NIT-333 | ✅ [§14](#14-clinical-service-nit-333) |
+| Clinical tests and database guard | NIT-334 | ✅ [§15](#15-clinical-tests-and-database-guard-nit-334) |
+| Cut-over of the development database | US-02.04 | ✅ [§16](#16-cut-over-of-the-development-database-us-0204) |
 
 Data ownership between PostgreSQL and HAPI FHIR is unchanged and described in
 [`infrastructure/DATA_OWNERSHIP.md`](../infrastructure/DATA_OWNERSHIP.md): HAPI FHIR stays the source of truth for
@@ -47,7 +50,7 @@ today, except `/v3/api-docs` and `/swagger-ui`.
 | POST | `/api/auth/login` | public | `AuthenticationController` |
 | POST | `/api/auth/logout` | authenticated | Spring Security logout filter (`SecurityConfig`) |
 | GET | `/api/auth/me` | authenticated | `AuthenticationController` |
-| GET | `/api/auth/csrf` | public | `AuthenticationController`, **removed** with JWT auth (NIT-327) |
+| GET | `/api/auth/csrf` | public | `AuthenticationController`, **removed**: unused since JWT auth (NIT-327), deleted from Identity with MediPortal's last call (NIT-338) |
 | GET, PATCH | `/api/auth/profile` | authenticated | `ProfileController` |
 | POST | `/api/auth/password` | authenticated | `ProfileController` |
 | GET | `/api/journal-access/me` | PATIENT | `JournalAccessController` |
@@ -158,7 +161,7 @@ from starting.
 Found during the inventory. To be decided and documented in the named task:
 
 - ~~NIT-327 (auth)~~: stale claims, service tokens and CSRF are handled in [§9](#9-authentication-jwt-cookie).
-  `/api/auth/csrf` remains as a no-op until MediPortal stops calling it (NIT-338).
+  The `/api/auth/csrf` no-op was removed from Identity in NIT-338, together with MediPortal's last call to it.
 - ~~NIT-326 (routes)~~: both route findings are handled in [§8](#8-gateway-routes-and-openapi).
 ## 7. Database schemas
 
@@ -183,7 +186,7 @@ Each user's `search_path` is its own schema, so the services use unqualified tab
 | File | What it does | When |
 |---|---|---|
 | `init-schemas.sql` | Creates the 3 users (passwords passed in), their schemas and their rights. Safe to run again | Once per database, before the services first start |
-| `migrations/<service>/V1__baseline.sql` (Identity's and Messaging's are already in their services' `src/main/resources/db/migration/`; only Clinical's is still staged) | Each service's first Flyway migration: its tables exactly as after Lab 1's V1–V10, minus the cross-schema foreign keys (§3) and `persistence_check` | Moved into each service when it is created (NIT-329, NIT-332, NIT-335); run by that service's Flyway on first start |
+| `V1__baseline.sql` of each service (all three now live in their services' `src/main/resources/db/migration/`; Clinical's moved there in NIT-332) | Each service's first Flyway migration: its tables exactly as after Lab 1's V1–V10, minus the cross-schema foreign keys (§3) and `persistence_check` | Moved into each service when it is created (NIT-329, NIT-332, NIT-335); run by that service's Flyway on first start |
 | `migrate-lab1-data.sql` | One-off copy of all Lab 1 rows (ids kept) into the new schemas, plus linked patients into the registry (D5). One transaction; checks row counts; refuses to run twice | Once, at the EPIC-02 cut-over: after each service has started once, with the monolith stopped |
 
 `journal_access_requests.fhir_patient_id` lost its foreign key, so it got the same format check as
@@ -273,20 +276,45 @@ kubectl port-forward svc/identity 8091:8080
 
 ### Local development without Kubernetes (Vite proxy)
 
-So that the browser sees one origin in dev too, MediPortal's Vite dev server forwards `/api/*` with the same
-prefixes as the Ingress (configured in NIT-338). Requests go to relative paths (`/api/...`); there is no
-`VITE_API_BASE_URL` or `http://localhost:8080` any more.
+So that the browser sees one origin in dev too, MediPortal's Vite dev server (`npm run dev`) and `vite preview` forward
+`/api/*` with the same prefixes as the Ingress (NIT-338, `MediPortal/apiProxy.ts`). `apiClient.ts` uses relative
+paths (`/api/...`); there is no `VITE_API_BASE_URL` or `http://localhost:8080` any more, and MediPortal no longer
+needs the monolith. One origin means the `SameSite=Strict` token cookie goes with every call and no CORS is involved
+(Clinical and Messaging have no CORS configuration at all).
 
 | Prefix | → |
 |---|---|
 | `/api/auth`, `/api/journal-access`, `/api/journal-access-requests`, `/api/health` | `http://localhost:8091` |
 | `/api/patients`, `/api/practitioners`, `/api/organizations` | `http://localhost:8092` |
 | `/api/messages` | `http://localhost:8093` |
-| `/api/search` | `http://localhost:8094` |
-| `/api/images` | `http://localhost:3000` |
+| `/api/search` | `http://localhost:8094` (EPIC-04, not configured yet) |
+| `/api/images` | `http://localhost:3000` (EPIC-03, not configured yet) |
 
-Vite proxy keys match by plain string prefix, not by whole segment, so `/api/journal-access` would also catch
-`/api/journal-access-requests`. Here that's harmless, because both go to Identity.
+Plain Vite proxy keys match by string prefix, so `/api/journal-access` would also catch `/api/journal-access-requests`.
+`apiProxy.ts` therefore uses regular-expression keys that match **whole segments**, like the Ingress:
+`/api/journal-access` and `/api/journal-access-requests` are separate rules, `/api/patientsx` matches nothing, and
+`/internal/**`, `/actuator/**` and every other unknown path are never forwarded. `tests/api-routing.test.ts` checks
+every path MediPortal calls and runs a real Vite dev server against three fake services (routing, cookies both ways).
+The targets can be changed without touching code with `MEDIPORTAL_IDENTITY_URL`, `MEDIPORTAL_CLINICAL_URL` and
+`MEDIPORTAL_MESSAGING_URL` (read only by `vite.config.ts`, never built into the bundle).
+
+**Starting the services locally.** `infrastructure/local/start-services.ps1` starts Identity, Clinical and Messaging
+(Windows PowerShell 5.1):
+
+```powershell
+.\infrastructure\local\start-services.ps1 -Database test        # medinexus_test, local in-memory FHIR server
+.\infrastructure\local\start-services.ps1 -Database dev         # medinexus_db (asks for confirmation), KTH FHIR
+.\infrastructure\local\start-services.ps1 -Database test -Detach; ...; .\infrastructure\local\start-services.ps1 -Stop
+cd MediPortal; npm run dev                                         # http://localhost:5173
+```
+
+The database is never implicit: `-Database` is required, the script refuses a shell whose `DB_URL` points elsewhere,
+and it first checks (read-only) that the chosen database has the three schemas with their service owners and no failed
+Flyway migration. All services get `DB_PASSWORD` from `.env` and one `JWT_SECRET` (from the shell, else `.env`, else
+random for the run); nothing secret is printed or logged. Logs go to `%LOCALAPPDATA%\MediCore\logs`, outside the repository. With
+`-Fhir local` (the default for `test`) Clinical uses an in-memory FHIR server with one synthetic Practitioner, one
+active Organization and one unregistered Patient for import (`infrastructure/local/LocalFhirStub.java`), so test data
+never reaches the shared KTH server.
 
 ## 9. Authentication (JWT cookie)
 
@@ -332,8 +360,8 @@ anyone holding the cookie can read it. `HttpOnly` keeps it away from page script
 fixed test-only key in `services/monolith/src/test/resources/config/application.properties`.
 
 **CSRF.** No CSRF tokens. The browser never sends a `SameSite=Strict` cookie on a request started by another site,
-and behind the Ingress the frontend and the API share one origin. `GET /api/auth/csrf` returns a dummy token until
-MediPortal stops asking for it (NIT-338).
+and behind the Ingress (and the Vite proxy in dev, §8) the frontend and the API share one origin. MediPortal sends no
+CSRF token, and Identity's old `GET /api/auth/csrf` no-op was removed in NIT-338 (the monolith keeps its copy).
 
 **Trade-offs (accepted for Lab 2)**
 
@@ -395,7 +423,8 @@ services/
   monolith/                   MediCore: the Lab 1 app, unchanged; removed at the EPIC-02 cut-over
   identity/                   Identity service, port 8091: accounts, login, journal access (NIT-329, NIT-330)
   messaging/                  Messaging service, port 8093 (NIT-335; code moves in NIT-336)
-  clinical/                   added in EPIC-02 (NIT-332)
+  clinical/                   Clinical service, port 8092: patients, medical records, all FHIR access, C1–C4
+                              (NIT-332 foundation, NIT-333 features; see §14)
 MediPortal/                   React frontend (npm, not part of the Maven build)
 infrastructure/  docs/
 ```
@@ -468,6 +497,10 @@ Clinical by `ClinicalClientTest`. The logic that turns FHIR identifiers into a p
 (`PatientPersonnummer`) and picks the record's name stays on the Clinical side. Identity only decides what a verdict
 means for an account.
 
+**Status (NIT-333):** the Clinical service serves C1–C4 itself (`internal.ClinicalInternalController`, moved unchanged,
+tested by Clinical's `ClinicalInternalControllerTest`), and Identity's `CLINICAL_URL` defaults to
+`http://localhost:8092`. The monolith still serves the same contract on 8080 until the cut-over (§14).
+
 **One behaviour changed in the split:** if FHIR returns a different Patient than the one asked for, approving journal
 access now fails with **502** (Clinical's answer to an invalid FHIR response). Before the split it failed with the
 conflict `FHIR_PATIENT_MISSING`. It's a FHIR fault, not something the doctor can fix.
@@ -511,3 +544,104 @@ Kubernetes `http://identity:8080`).
 - **No foreign keys to accounts.** `messages.sender_id`/`recipient_id` can't reference `identity.users` across
   schemas (NIT-324). The service checks every recipient with Identity before saving instead. Deleting accounts
   doesn't exist in the app, so the old "deleting a participant is blocked" rule has nothing to protect.
+
+## 14. Clinical service (NIT-333)
+
+The clinical packages (`patient`, `medicalrecord`, `fhir`, `practitioner`, `organization`, `location`, `internal`)
+were **copied** from the monolith into `services/clinical` with their tests and adapted to the service boundary.
+Endpoints, roles (§2, §8) and the FHIR behaviour are unchanged. The monolith keeps its copy until the cut-over
+(US-02.04); since NIT-338 MediPortal calls the services through the Vite proxy (§8), not the monolith.
+
+**D1, the caller from the JWT.** `auth.service.SignedInAccounts` returns the signed-in account from the verified token
+of the current request (`ClinicalAccount`: id, e-mail, role, `fhirPatientId`, `fhirPractitionerId`), and only for
+that account itself (`sub` must equal the id, and only user tokens). Every `users.findById(principal.id())` became
+`accounts.findById(...)`, and `PatientAccessService` checks the claims: DOCTOR/STAFF any registered Patient, a PATIENT
+only the Patient in their own `fhirPatientId` claim, never one from the URL. It stays in Clinical, not `common` (as §5
+first planned), because the monolith has a class with the same name on the same classpath as `common`.
+
+**D5, the registry and accounts.** `PatientRegistry.isKnown`/`knownIds` only read `registered_patients`. Identity
+answers the rest, with a service token:
+
+| Request | Answer |
+|---|---|
+| `GET /internal/users/clinician-practitioner-ids` | `200 {"ids":["p-a",…]}`, the Practitioners linked to DOCTOR/STAFF accounts |
+| `GET /internal/users/by-fhir-patient/{id}/contact` | `200 {"email","phoneNumber"}` of the linked PATIENT account; `404` if none; `400` for a malformed id |
+
+The contact is extra information on a profile: if Identity can't answer, the profile is shown without it (and a
+patient's own record still shows the e-mail from the token). The Practitioner list decides what may be saved in an
+Encounter, so it fails closed: without Identity, listing and creating Encounters answer 503/502.
+
+**D3, registration and import.** After a Patient is registered or imported, Clinical calls
+`POST /internal/journal-access/patient-registered {"fhirPatientId","personnummer"}` (answer `200 {"matched":bool}`;
+unknown fields, a malformed id or a non-canonical personnummer give 400). Identity re-matches an AWAITING_RECORD request
+with `JournalAccessMatcher.onPatientImported`: PENDING only if exactly one free registered Patient has the personnummer
+(asked through C1). Lab 1 attached a newly *registered* Patient directly; both cases now take the stricter path. A
+failed call is logged and never undoes the registration or import.
+
+**Transitional duplication (until the cut-over).** The monolith still contains the same clinical code and serves the
+same endpoints and C1–C4 on 8080, with its own registry in schema `public`. Clinical's registry is
+`clinical.registered_patients`. The two are not synchronised: a patient registered through the monolith (what
+MediPortal uses today) is not in Clinical's registry until `migrate-lab1-data.sql` runs at the cut-over.
+
+## 15. Clinical tests and database guard (NIT-334)
+
+**Database guard.** Every test that connects to PostgreSQL (monolith, Identity, Messaging, Clinical) runs only when
+`DB_URL` is exactly `jdbc:postgresql://localhost:5432/medinexus_test` (or `127.0.0.1`) and the service's database
+password is set; otherwise it is skipped, never run against `medinexus_db` or another database
+(`@EnabledIfEnvironmentVariable(named = "DB_URL", …)`). Without these variables `mvnw test` runs every other test.
+
+**Scenario tests without a database.** `ClinicalServiceScenariosTest` starts the whole Clinical application on a random
+port with real test-signed JWTs, a local stateful FHIR server and a local fake of Identity's internal API (D3, D5);
+the registry is an in-memory stand-in. It covers registration → D3, a PATIENT reaching only the record in their token,
+Practitioner choice through D5, Identity failures (fail closed for Encounters, profile without contact) and C1–C4
+called like Identity calls them. Identity is a fake there: these are not end-to-end tests of running services.
+
+**Fix found by these tests.** Clinical's JWT `ProviderManager` erased credentials after authentication, which removed
+the verified `Jwt` that `SignedInAccounts` (D1) reads, so every clinical user request got 403 over HTTP. Clinical's
+`SecurityConfig` now keeps the credentials (`setEraseCredentialsAfterAuthentication(false)`), as Spring's own
+`JwtAuthenticationToken` does; `SecurityConfigTest` checks it.
+
+**Verified against the test database.** With `DB_URL` set to `medinexus_test` (after `init-schemas.sql` and Flyway V1
+in all three schemas), every database test of Common, Identity, Messaging and Clinical passes, and Identity and Clinical
+were also checked together as running processes (JWT, service tokens, C1, C4, D3, D5) with a local FHIR server.
+
+**Known failures outside US-02.02: 13 monolith tests.** With the database variables set, 13 of the monolith's
+integration tests fail because they still expect Lab 1 behaviour that later tasks changed on purpose: 7 expect 403 for
+a signed-in user without a CSRF token (CSRF was replaced by the `SameSite=Strict` cookie in NIT-327, §9), 5 expect an
+empty error body (errors are `ApiError` JSON since NIT-328, §10), and 1 expects a bare list of Encounters (the endpoint
+returns `{"encounters":[…],"complete":…}`). The access checks in the same tests (anonymous 401, wrong role 403) pass.
+The monolith is not changed by US-02.02; these tests are updated or removed with the monolith (cut-over, NIT-338).
+To check the new services only: `mvnw -pl services/common,services/identity,services/messaging,services/clinical test`.
+
+**Regression of US-02.04 (NIT-340).** Three parts, all against `medinexus_test` only: MediPortal `npm test`, the Maven
+run above with `DB_URL` set to the test database (every database test runs, none is skipped), and
+`infrastructure/local/run-http-regression.ps1`: Identity, Clinical and Messaging as real processes with the local FHIR
+server, MediPortal's Vite proxy, 117 HTTP checks of the Lab 1 flows with synthetic accounts, cleanup of exactly that
+run's rows, and a read-only fingerprint showing that `medinexus_db` did not change (exit code 1 otherwise). How to
+run it: `infrastructure/local/README.md`. What the automated checks cannot show is listed in
+`docs/manual-browser-checklist.md`, to be walked through in a browser.
+
+## 16. Cut-over of the development database (US-02.04)
+
+Done on 2026-12-01 in `medinexus_db`, with the monolith stopped (container `medinexus-medicore` exited, nothing on
+port 8080, no other session on the database):
+
+1. Backup: `pg_dump -Fc` of `medinexus_db` and `pg_dumpall --globals-only --no-role-passwords`, kept outside the
+   repository next to the earlier backup and verified (checksum, `pg_restore --list`).
+2. Dry run of `infrastructure/database/migrate-lab1-data.sql` in one transaction ending in `ROLLBACK`. Its three
+   `setval()` calls were left out of the dry run, because sequence changes are never rolled back in PostgreSQL. The
+   database was identical afterwards.
+3. The unchanged script, committed: 6 accounts to `identity.users`, 4 journal access requests to
+   `identity.journal_access_requests`, 4 registered patients to `clinical.registered_patients` and 0 messages. Every
+   column of every row matches `public` in both directions (ids and password hashes included), no relation points to a
+   missing row, all constraints are validated, and the sequences continue after the copied ids.
+4. The tables in `public` were left unchanged and are not dropped: they are the Lab 1 history and the rollback path.
+   From now on only the services write; the monolith must not be started against `medinexus_db` again, or the two
+   copies drift apart (the script refuses to run a second time).
+
+Since then `start-services.ps1 -Database dev` runs Identity, Clinical and Messaging as `identity_svc`,
+`clinical_svc` and `messaging_svc` on their own schemas of `medinexus_db`, and MediPortal reaches them through the
+Vite proxy only. Known limitations: the migrated DOCTOR account has no `fhir_practitioner_id`, so no Practitioner can be
+chosen for a new Encounter until an operator links one (`FhirIdentityProvisioning`, which checks it on the KTH FHIR
+server through Clinical C4); and the manual browser checklist (`docs/manual-browser-checklist.md`) is still
+**not manually verified**.

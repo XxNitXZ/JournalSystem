@@ -26,9 +26,6 @@ test('account management: read-only identity, contact details and password', asy
         calls.push({ method: String(options?.method), path: String(url).slice(API_BASE_URL.length),
           headers: options?.headers as Record<string, string>, body: options?.body as string | undefined })
         assert.equal(options?.credentials, 'include')
-        if (String(url).endsWith('/api/auth/csrf')) {
-          return new Response(JSON.stringify({ token: 'csrf-token', headerName: 'X-CSRF-TOKEN' }))
-        }
         return status === 204 ? new Response(null, { status }) : new Response(JSON.stringify(response), { status })
       }
       return calls
@@ -125,22 +122,22 @@ test('account management: read-only identity, contact details and password', asy
       assert.deepEqual(failed, { ok: false, error: 'Your current password is not correct.' })
     })
 
-    await context.test('the API calls use the session, CSRF and only the allowed fields', async () => {
+    await context.test('the API calls use the session, no CSRF token, and only the allowed fields', async () => {
       let calls = recordCalls(profile)
       assert.deepEqual(await service.getAccountProfile(), profile)
       assert.deepEqual(calls.map((call) => `${call.method} ${call.path}`), ['GET /api/auth/profile'])
 
       calls = recordCalls(profile)
       await service.updateAccountContact({ phoneNumber: '0701234567' })
-      assert.deepEqual(calls.map((call) => `${call.method} ${call.path}`), ['GET /api/auth/csrf', 'PATCH /api/auth/profile'])
-      assert.equal(calls[1].headers['X-CSRF-TOKEN'], 'csrf-token')
-      assert.deepEqual(JSON.parse(calls[1].body ?? ''), { phoneNumber: '0701234567' })
+      assert.deepEqual(calls.map((call) => `${call.method} ${call.path}`), ['PATCH /api/auth/profile'])
+      assert.equal(calls[0].headers['X-CSRF-TOKEN'], undefined)
+      assert.deepEqual(JSON.parse(calls[0].body ?? ''), { phoneNumber: '0701234567' })
 
       calls = recordCalls(null, 204)
       const change = { currentPassword: 'old', newPassword: 'New-Passw0rd', confirmPassword: 'New-Passw0rd' }
       assert.equal(await service.changePassword(change), undefined)
-      assert.deepEqual(calls.map((call) => `${call.method} ${call.path}`), ['GET /api/auth/csrf', 'POST /api/auth/password'])
-      assert.deepEqual(JSON.parse(calls[1].body ?? ''), change)
+      assert.deepEqual(calls.map((call) => `${call.method} ${call.path}`), ['POST /api/auth/password'])
+      assert.deepEqual(JSON.parse(calls[0].body ?? ''), change)
     })
 
     await context.test('password changes are validated and errors never repeat input', () => {

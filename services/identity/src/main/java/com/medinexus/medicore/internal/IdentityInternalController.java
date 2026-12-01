@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -20,9 +21,14 @@ import com.medinexus.medicore.auth.repository.UserRepository;
 import com.medinexus.medicore.common.exception.ApiError;
 
 /**
- * The Identity internal API I1–I2 for Messaging (D4, docs/architecture.md §13). Only service tokens get in
- * ({@code /internal/**} in SecurityConfig). It returns the public directory fields of an account and nothing else:
- * no e-mail, personnummer, phone number or FHIR id.
+ * Identity's internal account API. Only service tokens get in ({@code /internal/**} in SecurityConfig).
+ * <ul>
+ *   <li>I1–I2 for Messaging (D4, docs/architecture.md §13): the public directory fields of an account and nothing
+ *       else, no e-mail, personnummer, phone number or FHIR id.</li>
+ *   <li>For Clinical (D5): the Practitioner ids linked to DOCTOR/STAFF accounts, and the e-mail and phone of the
+ *       PATIENT account linked to one FHIR Patient, shown on that Patient's profile. Never a personnummer or a
+ *       password hash.</li>
+ * </ul>
  */
 @RestController
 @RequestMapping("/internal/users")
@@ -42,6 +48,16 @@ public class IdentityInternalController {
     public record DirectoryUsers(List<DirectoryUser> users) {
     }
 
+    /** D5: the FHIR Practitioner ids linked to DOCTOR and STAFF accounts, sorted. */
+    public record PractitionerIds(List<String> ids) {
+    }
+
+    /** D5: the contact details of the PATIENT account linked to a FHIR Patient. */
+    public record Contact(String email, String phoneNumber) {
+    }
+
+    private static final String FHIR_ID = "[A-Za-z0-9.-]{1,64}";
+
     private final UserRepository users;
 
     public IdentityInternalController(UserRepository users) {
@@ -57,6 +73,24 @@ public class IdentityInternalController {
             @RequestParam(required = false) String roles) {
         if ((ids == null) == (roles == null)) throw new IllegalArgumentException("Give either ids or roles");
         return new DirectoryUsers(ids != null ? byIds(parseIds(ids)) : byRoles(parseRoles(roles)));
+    }
+
+    /** D5: which Practitioners belong to MediCore (the ones Clinical lets clinicians choose for an Encounter). */
+    @GetMapping("/clinician-practitioner-ids")
+    public PractitionerIds clinicianPractitionerIds() {
+        return new PractitionerIds(users.findClinicianPractitionerIds());
+    }
+
+    /**
+     * D5: e-mail and phone of the PATIENT account linked to this FHIR Patient; 404 if no PATIENT account is linked
+     * (a DOCTOR/STAFF account never is), 400 for a malformed id.
+     */
+    @GetMapping("/by-fhir-patient/{fhirPatientId}/contact")
+    public ResponseEntity<?> linkedContact(@PathVariable String fhirPatientId) {
+        if (!fhirPatientId.matches(FHIR_ID)) throw new IllegalArgumentException("Invalid FHIR id");
+        return users.findByFhirPatientId(fhirPatientId).filter(user -> user.getRole() == Role.PATIENT)
+                .<ResponseEntity<?>>map(user -> ResponseEntity.ok(new Contact(user.getEmail(), user.getPhoneNumber())))
+                .orElseGet(() -> ApiError.response(HttpStatus.NOT_FOUND));
     }
 
     private List<DirectoryUser> byIds(List<Long> ids) {
