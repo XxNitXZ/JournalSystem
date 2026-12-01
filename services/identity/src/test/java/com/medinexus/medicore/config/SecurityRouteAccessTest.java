@@ -71,7 +71,7 @@ class SecurityRouteAccessTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/health", "/api/auth/csrf"})
+    @ValueSource(strings = {"/api/health"})
     void publicGetEndpointsAllowAnonymousRequests(String path) throws Exception {
         mvc.perform(get(path)).andExpect(status().isOk());
     }
@@ -126,7 +126,7 @@ class SecurityRouteAccessTest {
     private static Stream<Arguments> deniedRequestsForEveryRole() {
         return Arrays.stream(Role.values()).flatMap(role -> Stream.of(
                 new String[] {"GET", "/api/auth/login"}, new String[] {"GET", "/api/auth/register"},
-                new String[] {"POST", "/api/auth/me"}, new String[] {"POST", "/api/auth/csrf"},
+                new String[] {"POST", "/api/auth/me"}, new String[] {"POST", "/api/auth/csrf"}, new String[] {"GET", "/api/auth/csrf"},
                 new String[] {"POST", "/api/health"}, new String[] {"POST", "/v3/api-docs"},
                 new String[] {"POST", "/swagger-ui/index.html"}, new String[] {"GET", "/api/auth/logout"},
                 new String[] {"GET", "/api/unmatched"}, new String[] {"POST", "/api/unmatched"},

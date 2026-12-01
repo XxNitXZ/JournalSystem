@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -31,6 +32,8 @@ import jakarta.persistence.EntityManager;
  * when an assertion fails.
  */
 @SpringBootTest
+// Never against medinexus_db or any other database: only the local test database (NIT-334).
+@EnabledIfEnvironmentVariable(named = "DB_URL", matches = "jdbc:postgresql://(localhost|127\\.0\\.0\\.1):5432/medinexus_test")
 class PersistenceCheckRepositoryIntegrationTest {
 
     private final IPersistenceCheckRepository repository;

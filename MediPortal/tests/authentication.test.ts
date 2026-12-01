@@ -11,19 +11,17 @@ test('session authentication API and feedback', async (context) => {
     const { ApiError } = await server.ssrLoadModule('/src/services/apiClient.ts')
     const user = { id: 42, email: 'user@example.com', role: 'STAFF' }
 
-    await context.test('login, me, and logout send cookies and fresh CSRF tokens', async () => {
-      let tokenNumber = 0
+    await context.test('login, me, and logout are relative, send cookies and no CSRF token', async () => {
       const paths: string[] = []
       globalThis.fetch = async (url, options) => {
-        const path = new URL(String(url)).pathname
+        const path = String(url)
         paths.push(path)
+        assert.ok(path.startsWith('/api/'), 'relative to MediPortal, routed by the dev proxy')
         assert.equal(options?.credentials, 'include')
-        if (path.endsWith('/csrf')) {
-          assert.equal(options?.method, 'GET')
-          return Response.json({ token: `token-${++tokenNumber}`, headerName: 'X-CSRF-TOKEN' })
-        }
         if (options?.method === 'POST') {
-          assert.equal(new Headers(options.headers).get('X-CSRF-TOKEN'), `token-${tokenNumber}`)
+          const headers = new Headers(options.headers)
+          assert.equal(headers.get('X-CSRF-TOKEN'), null)
+          assert.equal(headers.get('X-XSRF-TOKEN'), null)
         }
         if (path.endsWith('/login')) {
           assert.deepEqual(JSON.parse(String(options?.body)), { email: user.email, password: ' password ' })
@@ -36,7 +34,7 @@ test('session authentication API and feedback', async (context) => {
       assert.deepEqual(await login({ email: user.email, password: ' password ' }), user)
       assert.deepEqual(await getCurrentUser(), user)
       assert.equal(await logout(), undefined)
-      assert.deepEqual(paths, ['/api/auth/csrf', '/api/auth/login', '/api/auth/me', '/api/auth/csrf', '/api/auth/logout'])
+      assert.deepEqual(paths, ['/api/auth/login', '/api/auth/me', '/api/auth/logout'])
     })
 
     await context.test('me treats only 401 as an anonymous session', async () => {
@@ -46,11 +44,11 @@ test('session authentication API and feedback', async (context) => {
       await assert.rejects(getCurrentUser(), (error: unknown) => error instanceof ApiError)
     })
 
-    await context.test('failed CSRF bootstrap prevents submitting credentials', async () => {
+    await context.test('login is a single request; a failed one is rejected', async () => {
       let requests = 0
       globalThis.fetch = async (url) => {
         requests++
-        assert.ok(String(url).endsWith('/csrf'))
+        assert.equal(String(url), '/api/auth/login')
         return new Response(null, { status: 503 })
       }
       await assert.rejects(login({ email: user.email, password: 'secret' }))
@@ -58,9 +56,7 @@ test('session authentication API and feedback', async (context) => {
     })
 
     await context.test('failed logout is rejected rather than reported as success', async () => {
-      globalThis.fetch = async (url) => String(url).endsWith('/csrf')
-        ? Response.json({ token: 'token', headerName: 'X-CSRF-TOKEN' })
-        : new Response(null, { status: 403 })
+      globalThis.fetch = async () => new Response(null, { status: 403 })
       await assert.rejects(logout(), (error: unknown) => error instanceof ApiError)
     })
 

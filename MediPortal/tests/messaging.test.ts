@@ -24,13 +24,13 @@ test('message composer API, submission and navigation', async (context) => {
       }
       assert.deepEqual(await api.getMessageRecipients({ signal: controller.signal }), recipients)
     })
-    await context.test('POST sends only recipient/content and CSRF with cookies', async () => {
+    await context.test('POST sends only recipient/content with cookies, no CSRF token', async () => {
       let posts = 0
       globalThis.fetch = async (_url, options) => {
         assert.equal(options?.credentials, 'include')
-        if (options?.method === 'GET') return new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'synthetic' }))
+        assert.equal(options?.method, 'POST')
         posts++
-        assert.equal((options?.headers as Record<string, string>)['X-CSRF-TOKEN'], 'synthetic')
+        assert.equal((options?.headers as Record<string, string>)['X-CSRF-TOKEN'], undefined)
         assert.deepEqual(JSON.parse(String(options?.body)), { recipientId: 2, content: ' unchanged ' })
         return new Response(JSON.stringify(sent), { status: 201 })
       }
@@ -65,7 +65,7 @@ test('message composer API, submission and navigation', async (context) => {
       for (const status of [400, 401, 403, 404, 500]) {
         let posts = 0
         globalThis.fetch = async (_url, options) => {
-          if (options?.method === 'GET') return new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'synthetic' }))
+          assert.equal(options?.method, 'POST')
           posts++
           return new Response('', { status })
         }

@@ -45,6 +45,8 @@ import tools.jackson.databind.ObjectMapper;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @EnabledIfEnvironmentVariable(named = "IDENTITY_DB_PASSWORD", matches = ".+")
+// Never against medinexus_db or any other database: only the local test database (NIT-334).
+@EnabledIfEnvironmentVariable(named = "DB_URL", matches = "jdbc:postgresql://(localhost|127\\.0\\.0\\.1):5432/medinexus_test")
 class JournalAccessFlowIntegrationTest {
 
     private static final String PASSWORD = "Flow-Passw0rd";

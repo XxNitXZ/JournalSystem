@@ -12,27 +12,26 @@ test('clinician replies, refresh and lifecycle safety', async (context) => {
     const { renderReply, renderPatientReply } = await server.ssrLoadModule('/tests/reply-render.tsx')
     const { renderRoute } = await server.ssrLoadModule('/tests/auth-navigation-render.tsx')
     const sent = { id: 5, createdAt: '2026-01-01T00:00:00Z' }
-    await context.test('correct reply path, content-only JSON, CSRF, cookies and cancellation signal', async () => {
+    await context.test('correct reply path, content-only JSON, cookies and cancellation signal, no CSRF token', async () => {
       const calls: string[] = []
       const controller = new AbortController()
       globalThis.fetch = async (url, options) => {
         calls.push(`${options?.method} ${url}`)
         assert.equal(options?.credentials, 'include')
         assert.equal(options?.signal, controller.signal)
-        if (options?.method === 'GET') return new Response(JSON.stringify({ token: 'synthetic', headerName: 'X-CSRF-TOKEN' }))
+        assert.equal(options?.method, 'POST')
         assert.ok(String(url).endsWith('/api/messages/inbox/42/reply'))
         assert.deepEqual(JSON.parse(String(options?.body)), { content: ' reply ' })
-        assert.equal((options?.headers as Record<string, string>)['X-CSRF-TOKEN'], 'synthetic')
+        assert.equal((options?.headers as Record<string, string>)['X-CSRF-TOKEN'], undefined)
         return new Response(JSON.stringify(sent), { status: 201 })
       }
       assert.deepEqual(await api.sendReply(42, ' reply ', { signal: controller.signal }), sent)
-      assert.equal(calls.length, 2)
+      assert.equal(calls.length, 1)
     })
     await context.test('successful send confirms before refreshing both thread and inbox', async () => {
       const calls: string[] = []
       let posts = 0
       globalThis.fetch = async (url, options) => {
-        if (String(url).endsWith('/csrf')) return new Response(JSON.stringify({ token: 'test', headerName: 'X-CSRF-TOKEN' }))
         calls.push(`${options?.method} ${url}`)
         if (options?.method === 'POST') { posts++; return new Response(JSON.stringify(sent), { status: 201 }) }
         return new Response('[]')
@@ -57,12 +56,11 @@ test('clinician replies, refresh and lifecycle safety', async (context) => {
       globalThis.fetch = async (url, options) => {
         assert.equal(options?.credentials, 'include')
         assert.equal(options?.signal, controller.signal)
-        if (String(url).endsWith('/csrf')) return new Response(JSON.stringify({ token: 'test', headerName: 'X-CSRF-TOKEN' }))
         calls.push(`${options?.method} ${url}`)
         if (options?.method === 'POST') {
           assert.ok(String(url).endsWith('/api/messages'))
           assert.deepEqual(JSON.parse(String(options?.body)), { recipientId: 9, content: 'patient follow-up' })
-          assert.equal((options?.headers as Record<string, string>)['X-CSRF-TOKEN'], 'test')
+          assert.equal((options?.headers as Record<string, string>)['X-CSRF-TOKEN'], undefined)
           return new Response(JSON.stringify(sent), { status: 201 })
         }
         return new Response('[]')

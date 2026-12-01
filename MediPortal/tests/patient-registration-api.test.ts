@@ -19,30 +19,24 @@ test('patient registration API and error messages', async (context) => {
       birthDate: '1990-01-01',
     }
 
-    await context.test('POSTs the patient with CSRF and session cookie and returns the registered patient', async () => {
+    await context.test('POSTs the patient with the session cookie, no CSRF token, and returns the registered patient', async () => {
       const calls: string[] = []
       globalThis.fetch = async (url, options) => {
         calls.push(`${options?.method} ${url}`)
         assert.equal(options?.credentials, 'include')
-        if (url === `${API_BASE_URL}/api/auth/csrf`) {
-          return new Response(JSON.stringify({ token: 'csrf-token', headerName: 'X-CSRF-TOKEN' }))
-        }
         assert.equal(url, `${API_BASE_URL}/api/patients`)
-        assert.deepEqual(options?.headers, { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': 'csrf-token' })
+        assert.deepEqual(options?.headers, { Accept: 'application/json', 'Content-Type': 'application/json' })
         assert.deepEqual(JSON.parse(String(options?.body)), request)
         return new Response(JSON.stringify(response), { status: 201 })
       }
       assert.deepEqual(await registerPatient(request), response)
-      assert.deepEqual(calls, [`GET ${API_BASE_URL}/api/auth/csrf`, `POST ${API_BASE_URL}/api/patients`])
+      assert.deepEqual(calls, [`POST ${API_BASE_URL}/api/patients`])
     })
 
     await context.test('rejects HTTP errors once, without retrying', async () => {
       for (const status of [400, 401, 403, 409, 422, 502, 503]) {
         let posts = 0
         globalThis.fetch = async (url, options) => {
-          if (url === `${API_BASE_URL}/api/auth/csrf`) {
-            return new Response(JSON.stringify({ token: 'csrf-token', headerName: 'X-CSRF-TOKEN' }))
-          }
           posts += 1
           assert.equal(options?.method, 'POST')
           return new Response(null, { status })

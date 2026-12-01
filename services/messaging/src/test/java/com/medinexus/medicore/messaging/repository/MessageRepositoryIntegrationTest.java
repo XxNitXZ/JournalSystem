@@ -33,6 +33,8 @@ import jakarta.persistence.EntityManager;
 @SpringBootTest
 @Transactional
 @EnabledIfEnvironmentVariable(named = "MESSAGING_DB_PASSWORD", matches = ".+")
+// Never against medinexus_db or any other database: only the local test database (NIT-334).
+@EnabledIfEnvironmentVariable(named = "DB_URL", matches = "jdbc:postgresql://(localhost|127\\.0\\.0\\.1):5432/medinexus_test")
 class MessageRepositoryIntegrationTest {
     @Autowired private MessageRepository repository;
     @Autowired private JdbcTemplate jdbc;

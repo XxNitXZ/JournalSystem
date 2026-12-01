@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -25,6 +26,8 @@ import jakarta.persistence.EntityManager;
 /** Real PostgreSQL persistence and constraints; every test rolls back its synthetic data. */
 @SpringBootTest
 @Transactional
+// Never against medinexus_db or any other database: only the local test database (NIT-334).
+@EnabledIfEnvironmentVariable(named = "DB_URL", matches = "jdbc:postgresql://(localhost|127\\.0\\.0\\.1):5432/medinexus_test")
 class MessageRepositoryIntegrationTest {
     @Autowired private MessageRepository repository;
     @Autowired private JdbcTemplate jdbc;

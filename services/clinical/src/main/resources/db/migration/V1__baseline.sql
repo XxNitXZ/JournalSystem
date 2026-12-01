@@ -8,7 +8,7 @@
 -- imported, plus those linked to an account (Identity registers them here when it links them; docs/architecture.md,
 -- D5 and D6). Only logical ids are stored: no clinical data, no names and no personnummer.
 --
--- Staged here until NIT-788 moves it to services/clinical/src/main/resources/db/migration/.
+-- Clinical's first Flyway migration (moved here from infrastructure/database/migrations/clinical/ in NIT-332).
 
 CREATE TABLE registered_patients (
     fhir_patient_id VARCHAR(64) PRIMARY KEY,

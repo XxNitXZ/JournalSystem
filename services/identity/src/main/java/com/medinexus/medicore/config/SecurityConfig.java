@@ -94,8 +94,7 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/register", "/api/auth/logout")
                                 .permitAll()
-                        // /api/auth/csrf is a temporary no-op kept for MediPortal until NIT-338.
-                        .requestMatchers(HttpMethod.GET, "/api/auth/csrf", "/api/health",
+                        .requestMatchers(HttpMethod.GET, "/api/health",
                                 "/v3/api-docs/**", "/v3/api-docs.yaml", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         // Service-to-service endpoints (EPIC-02); never reachable with a user token.

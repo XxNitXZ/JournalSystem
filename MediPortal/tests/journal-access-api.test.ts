@@ -17,9 +17,6 @@ test('journal access and own record API calls', async (context) => {
           body: options?.body as string | undefined }
         calls.push(call)
         assert.equal(options?.credentials, 'include')
-        if (call.url.endsWith('/api/auth/csrf')) {
-          return new Response(JSON.stringify({ token: 'csrf-token', headerName: 'X-XSRF-TOKEN' }))
-        }
         return new Response(JSON.stringify(body))
       }
       return calls
@@ -46,26 +43,24 @@ test('journal access and own record API calls', async (context) => {
       assert.deepEqual(calls.map((call) => `${call.method} ${call.url}`), [`GET ${API_BASE_URL}/api/journal-access-requests/5`])
     })
 
-    await context.test('asking for access is a POST with a CSRF token and no personal data', async () => {
+    await context.test('asking for access is a single POST without CSRF token or personal data', async () => {
       const calls = recordCalls({ status: 'AWAITING_RECORD' })
       assert.equal(await service.requestJournalAccess(), 'AWAITING_RECORD')
       assert.deepEqual(calls.map((call) => `${call.method} ${call.url}`), [
-        `GET ${API_BASE_URL}/api/auth/csrf`,
         `POST ${API_BASE_URL}/api/journal-access/me/request`,
       ])
-      assert.equal(calls[1].headers['X-XSRF-TOKEN'], 'csrf-token')
-      assert.equal(calls[1].body, '{}')
+      assert.equal(calls[0].headers['X-XSRF-TOKEN'], undefined)
+      assert.equal(calls[0].body, '{}')
     })
 
     for (const decision of ['approve', 'reject', 'reopen']) {
-      await context.test(`${decision} is a POST with a CSRF token`, async () => {
+      await context.test(`${decision} is a single POST without CSRF token`, async () => {
         const calls = recordCalls({ id: 5, status: 'APPROVED' })
         await service.decideJournalAccessRequest(5, decision)
         assert.deepEqual(calls.map((call) => `${call.method} ${call.url}`), [
-          `GET ${API_BASE_URL}/api/auth/csrf`,
           `POST ${API_BASE_URL}/api/journal-access-requests/5/${decision}`,
         ])
-        assert.equal(calls[1].headers['X-XSRF-TOKEN'], 'csrf-token')
+        assert.equal(calls[0].headers['X-XSRF-TOKEN'], undefined)
       })
     }
 
@@ -76,9 +71,7 @@ test('journal access and own record API calls', async (context) => {
     })
 
     await context.test('errors keep their status and code', async () => {
-      globalThis.fetch = async (url) => String(url).endsWith('/api/auth/csrf')
-        ? new Response(JSON.stringify({ token: 't', headerName: 'X-XSRF-TOKEN' }))
-        : new Response(JSON.stringify({ code: 'PERSONNUMMER_MISMATCH' }), { status: 409 })
+      globalThis.fetch = async () => new Response(JSON.stringify({ code: 'PERSONNUMMER_MISMATCH' }), { status: 409 })
       await assert.rejects(service.decideJournalAccessRequest(5, 'approve'), (error: unknown) =>
         error instanceof ApiError && error.status === 409 && error.code === 'PERSONNUMMER_MISMATCH')
       globalThis.fetch = async () => new Response(JSON.stringify({ code: 'RECORD_NOT_LINKED' }), { status: 404 })

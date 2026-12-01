@@ -35,6 +35,8 @@ import com.medinexus.medicore.messaging.repository.MessageRepository;
 @SpringBootTest
 @Transactional
 @EnabledIfEnvironmentVariable(named = "MESSAGING_DB_PASSWORD", matches = ".+")
+// Never against medinexus_db or any other database: only the local test database (NIT-334).
+@EnabledIfEnvironmentVariable(named = "DB_URL", matches = "jdbc:postgresql://(localhost|127\\.0\\.0\\.1):5432/medinexus_test")
 class PatientConversationsIntegrationTest {
     @Autowired private WebApplicationContext context;
     @Autowired private JdbcTemplate jdbc;

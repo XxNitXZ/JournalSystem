@@ -81,7 +81,7 @@ test('encounters: list, create form, validation, API and permissions', async (co
       }
     })
 
-    await context.test('provider is omitted when empty and exact selected ID is sent with existing CSRF POST', async () => {
+    await context.test('provider is omitted when empty and exact selected ID is sent in a POST without CSRF token', async () => {
       const fields = { visitTime: '2026-11-10T14:30', practitionerId: 'p-own', type: 'CONSULTATION', status: 'FINISHED' }
       const now = new Date('2026-11-12T12:00:00Z')
       for (const organizationId of [undefined, '']) {
@@ -92,11 +92,10 @@ test('encounters: list, create form, validation, API and permissions', async (co
       assert.equal(form.encounterRequest({ ...fields, organizationId: 'Organization/not-an-id' }, now).ok, false)
       const bodies: Record<string, unknown>[] = []
       globalThis.fetch = async (url, options) => {
-        if (String(url).endsWith('/api/auth/csrf')) return new Response(JSON.stringify({ token: 'csrf-test', headerName: 'X-XSRF-TOKEN' }))
         assert.equal(String(url), `${API_BASE_URL}/api/patients/syn-patient-1/encounters`)
         assert.equal(options?.method, 'POST')
         assert.equal(options?.credentials, 'include')
-        assert.equal(new Headers(options?.headers).get('X-XSRF-TOKEN'), 'csrf-test')
+        assert.equal(new Headers(options?.headers).get('X-XSRF-TOKEN'), null)
         bodies.push(JSON.parse(String(options?.body)))
         return new Response(JSON.stringify(visits[0]), { status: 201 })
       }
@@ -262,15 +261,12 @@ test('encounters: list, create form, validation, API and permissions', async (co
       assert.equal(requests, 0)
     })
 
-    await context.test('the API calls use the patient in the URL, the session and CSRF', async () => {
+    await context.test('the API calls use the patient in the URL and the session, no CSRF token', async () => {
       const calls: { method: string; url: string; headers: Record<string, string>; body?: string }[] = []
       globalThis.fetch = async (url, options) => {
         calls.push({ method: String(options?.method), url: String(url), headers: options?.headers as Record<string, string>,
           body: options?.body as string | undefined })
         assert.equal(options?.credentials, 'include')
-        if (String(url).endsWith('/api/auth/csrf')) {
-          return new Response(JSON.stringify({ token: 'csrf-token', headerName: 'X-XSRF-TOKEN' }))
-        }
         if (String(url).endsWith('/api/practitioners')) return new Response(JSON.stringify(practitioners))
         return new Response(JSON.stringify(options?.method === 'POST' ? visits[0] : { encounters: visits, complete: true, excludedCount: 0 }))
       }
@@ -284,11 +280,11 @@ test('encounters: list, create form, validation, API and permissions', async (co
         'GET /api/patients/syn%2Fp%201/encounters',
         'GET /api/patients/me/encounters',
         'GET /api/practitioners',
-        'GET /api/auth/csrf',
         'POST /api/patients/syn-patient-1/encounters',
       ])
-      assert.equal(calls[4].headers['X-XSRF-TOKEN'], 'csrf-token')
-      assert.deepEqual(JSON.parse(calls[4].body ?? ''), request)
+      assert.equal(calls[3].headers['X-XSRF-TOKEN'], undefined)
+      assert.equal(calls[3].headers['X-CSRF-TOKEN'], undefined)
+      assert.deepEqual(JSON.parse(calls[3].body ?? ''), request)
     })
 
     await context.test('errors are explained without technical details', () => {

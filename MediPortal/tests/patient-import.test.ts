@@ -133,14 +133,11 @@ test('import existing patient: search, results, import and permissions', async (
       }
     })
 
-    await context.test('the API calls send the search in the body and import by record ID with CSRF', async () => {
+    await context.test('the API calls send the search in the body and import by record ID, no CSRF token', async () => {
       const calls: { method: string; path: string; headers: Record<string, string>; body?: string }[] = []
       globalThis.fetch = async (url, options) => {
         calls.push({ method: String(options?.method), path: String(url).slice(API_BASE_URL.length),
           headers: options?.headers as Record<string, string>, body: options?.body as string | undefined })
-        if (String(url).endsWith('/api/auth/csrf')) {
-          return new Response(JSON.stringify({ token: 'csrf-token', headerName: 'X-XSRF-TOKEN' }))
-        }
         return new Response(JSON.stringify(String(url).endsWith('/search')
           ? { patients: [candidate('ext-1')], truncated: false } : candidate('ext-1', { registered: true })),
         { status: String(url).endsWith('/search') ? 200 : 201 })
@@ -150,10 +147,10 @@ test('import existing patient: search, results, import and permissions', async (
       const imported = await importer.importPatient('ext-1')
       assert.equal(imported.registered, true)
       assert.deepEqual(calls.map((call) => `${call.method} ${call.path}`), [
-        'GET /api/auth/csrf', 'POST /api/patients/import/search', 'GET /api/auth/csrf', 'POST /api/patients/import'])
-      assert.deepEqual(JSON.parse(calls[1].body ?? ''), { mode: 'PERSONNUMMER', value: '200412201971' })
-      assert.deepEqual(JSON.parse(calls[3].body ?? ''), { fhirPatientId: 'ext-1' })
-      assert.equal(calls[3].headers['X-XSRF-TOKEN'], 'csrf-token')
+        'POST /api/patients/import/search', 'POST /api/patients/import'])
+      assert.deepEqual(JSON.parse(calls[0].body ?? ''), { mode: 'PERSONNUMMER', value: '200412201971' })
+      assert.deepEqual(JSON.parse(calls[1].body ?? ''), { fhirPatientId: 'ext-1' })
+      assert.equal(calls[1].headers['X-XSRF-TOKEN'], undefined)
       // The search value never appears in a URL.
       assert.ok(calls.every((call) => !call.path.includes('200412201971')))
     })
