@@ -1,0 +1,86 @@
+# Clinical: patients, encounters, diagnoses, notes, practitioners and organizations on HAPI FHIR (US-02.02).
+# Reached at http://clinical:8080 by the Ingress and by Identity (CLINICAL_URL). It calls the external KTH FHIR server
+# (FHIR_BASE_URL) and Identity (IDENTITY_URL). See identity.yaml for what each part does.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: clinical
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: clinical
+  template:
+    metadata:
+      labels:
+        app: clinical
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      # Runs to completion before the service starts: wait until Postgres accepts connections instead of letting the
+      # service crash and restart. The Service `postgres` only resolves once the Postgres pod is ready. Uses this
+      # service's own image (it has `nc`), so nothing extra is downloaded.
+      initContainers:
+        - name: wait-for-postgres
+          image: medicore-clinical:dev
+          imagePullPolicy: Never
+          command: ["sh", "-c", "until nc -z -w 2 postgres 5432; do echo 'waiting for postgres:5432'; sleep 2; done"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 32Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+      containers:
+        - name: clinical
+          image: medicore-clinical:dev
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: medicore-config
+          env:
+            - name: CLINICAL_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: CLINICAL_DB_PASSWORD }
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: JWT_SECRET }
+          # Requests are what the scheduler reserves; the memory limit is the hard ceiling (above it: OOMKilled). The
+          # JVM sizes its heap to 75 % of the limit (-XX:MaxRAMPercentage in the image). No CPU limit: it would throttle
+          # the JVM, mostly at startup.
+          resources:
+            requests: { cpu: 100m, memory: 384Mi }
+            limits: { memory: 768Mi }
+          # Spring Boot's health groups (actuator). startup: liveness waits until the JVM has started (up to 3 min).
+          # readiness: no traffic from the Service until it answers UP. liveness: restart if it stops answering.
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clinical
+spec:
+  type: ClusterIP
+  selector:
+    app: clinical
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

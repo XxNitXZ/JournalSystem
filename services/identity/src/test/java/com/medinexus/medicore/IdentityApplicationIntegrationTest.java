@@ -48,6 +48,12 @@ class IdentityApplicationIntegrationTest {
     }
 
     @Test
+    void kubernetesProbesAnswerWithoutAToken() throws Exception {
+        assertThat(get("/actuator/health/liveness").statusCode()).isEqualTo(200);
+        assertThat(get("/actuator/health/readiness").statusCode()).isEqualTo(200);
+    }
+
+    @Test
     void flywayCreatedIdentitysTablesInItsOwnSchema() {
         assertThat(jdbc.queryForList(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = 'identity' ORDER BY 1",

@@ -3,16 +3,12 @@
 # MediPortal (React + TypeScript + Vite frontend) - production image.
 #
 # Build from the repository root, with MediPortal/ as the build context:
-#   docker build -f infrastructure/mediportal/Dockerfile -t medinexus-mediportal:local MediPortal
+#   docker build -f infrastructure/mediportal/Dockerfile -t medicore-mediportal:dev MediPortal
 #
-# The MediCore API URL is embedded at BUILD time: Vite replaces
-# import.meta.env.VITE_API_BASE_URL in the JavaScript bundle during
-# `npm run build`. Nginx only serves the finished files, so changing the URL
-# requires a rebuild:
-#   docker build ... --build-arg VITE_API_BASE_URL=http://localhost:8080 MediPortal
-# The URL is used by the user's BROWSER, so it must be an address the browser
-# can reach (e.g. http://localhost:8080), never a container name such as
-# http://medicore:8080. It is public: never pass secrets as build arguments.
+# The image holds no backend address (NIT-338, NIT-359). The app calls relative
+# /api/... paths on its own origin; in Kubernetes the Ingress sends them to the
+# right service (docs/architecture.md §8), and in development the Vite proxy
+# does (MediPortal/apiProxy.ts). Nginx here only serves the built files.
 
 # ---- Stage 1: build the static files with Node.js ----
 FROM node:24-alpine AS build
@@ -26,7 +22,6 @@ RUN --mount=type=cache,target=/root/.npm \
 # Sources (see MediPortal/.dockerignore: no node_modules, dist or .env files).
 COPY . .
 
-ARG VITE_API_BASE_URL=http://localhost:8080
 RUN npm run build
 
 # ---- Stage 2: serve dist/ with Nginx as a non-root user ----
@@ -47,6 +42,13 @@ server {
     # file (e.g. /patients/1) are frontend routes and get index.html.
     location / {
         try_files $uri $uri/ /index.html;
+    }
+
+    # API calls belong to the services; the Ingress routes them before they
+    # reach this container. If one gets here anyway (e.g. the image is run on
+    # its own), answer 404 instead of the HTML page above.
+    location /api/ {
+        return 404;
     }
 
     # Vite's content-hashed build files never change: cache them long-term.

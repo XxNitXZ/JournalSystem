@@ -1,0 +1,51 @@
+# MediPortal: nginx serving the built React app (infrastructure/mediportal/Dockerfile). It needs no configuration or
+# secrets: the app calls relative /api/... paths, which the Ingress sends to the services before they reach nginx.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mediportal
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mediportal
+  template:
+    metadata:
+      labels:
+        app: mediportal
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: mediportal
+          image: medicore-mediportal:dev
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+          # nginx serving static files needs very little. See identity.yaml for requests, limits and probes.
+          resources:
+            requests: { cpu: 100m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+---
+# Port 80 on the Service, 8080 in the container (nginx-unprivileged can't use ports below 1024).
+apiVersion: v1
+kind: Service
+metadata:
+  name: mediportal
+spec:
+  type: ClusterIP
+  selector:
+    app: mediportal
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

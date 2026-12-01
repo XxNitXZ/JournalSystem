@@ -131,7 +131,7 @@ All `fhir.client.*` classes, the mappers and `FhirClientConfig` move to **Clinic
 | `FhirServerClient`, `FhirRequestExecutor`, `FhirReferences`, `FhirExceptionTranslator` | – (infrastructure) | all of the above |
 
 The **bold** users are in Identity, so they lose direct FHIR access. D2 and D6 below replace those calls with
-calls to Clinical. **Search** (Quarkus) gets its own reactive FHIR client in EPIC-04 and doesn't reuse these
+calls to Clinical. **Search** (Quarkus) gets its own reactive FHIR client in EPIC-05 and doesn't reuse these
 classes.
 
 ## 5. Cross-service dependencies
@@ -174,7 +174,7 @@ else.
 | `identity` | `identity_svc` | `users`, `journal_access_requests` | `identity.flyway_schema_history` |
 | `clinical` | `clinical_svc` | `registered_patients` | `clinical.flyway_schema_history` |
 | `messaging` | `messaging_svc` | `messages` | `messaging.flyway_schema_history` |
-| `images` (EPIC-03) | `images_svc` | image rows | Node migration |
+| `images` (EPIC-04) | `images_svc` | image rows | Node migration |
 | `public` | `medinexus` (owner) | Lab 1 monolith tables, read-only after the cut-over | Lab 1 `flyway_schema_history` |
 
 Each user's `search_path` is its own schema, so the services use unqualified table names (`users`, not
@@ -201,7 +201,7 @@ after the copied ids, a second copy was refused, and 8 cross-service reads and w
 
 ### Services inside the cluster
 
-These names become the Kubernetes Service names in EPIC-05 (NIT-360). Services call each other by these names, e.g.
+These names become the Kubernetes Service names in EPIC-03 (NIT-360). Services call each other by these names, e.g.
 `http://identity:8080/internal/users?ids=1,2`.
 
 | Service name | Service port → container port | Local dev port (outside Kubernetes) |
@@ -234,8 +234,8 @@ One Ingress at `http://localhost` (kind maps host ports 80/443 to the ingress co
 | 6 | `/api/practitioners` | `clinical:8080` | |
 | 7 | `/api/organizations` | `clinical:8080` | |
 | 8 | `/api/messages` | `messaging:8080` | |
-| 9 | `/api/images` | `images:3000` | EPIC-03 |
-| 10 | `/api/search` | `search:8080` | EPIC-04 |
+| 9 | `/api/images` | `images:3000` | EPIC-04 |
+| 10 | `/api/search` | `search:8080` | EPIC-05 |
 | 11 | `/` | `mediportal:80` | the React app and its static files |
 
 **How matching works.** Kubernetes `Prefix` matches **whole path segments**: `/api/patients` matches
@@ -287,8 +287,8 @@ needs the monolith. One origin means the `SameSite=Strict` token cookie goes wit
 | `/api/auth`, `/api/journal-access`, `/api/journal-access-requests`, `/api/health` | `http://localhost:8091` |
 | `/api/patients`, `/api/practitioners`, `/api/organizations` | `http://localhost:8092` |
 | `/api/messages` | `http://localhost:8093` |
-| `/api/search` | `http://localhost:8094` (EPIC-04, not configured yet) |
-| `/api/images` | `http://localhost:3000` (EPIC-03, not configured yet) |
+| `/api/search` | `http://localhost:8094` (EPIC-05, not configured yet) |
+| `/api/images` | `http://localhost:3000` (EPIC-04, not configured yet) |
 
 Plain Vite proxy keys match by string prefix, so `/api/journal-access` would also catch `/api/journal-access-requests`.
 `apiProxy.ts` therefore uses regular-expression keys that match **whole segments**, like the Ingress:
@@ -356,7 +356,7 @@ anyone holding the cookie can read it. `HttpOnly` keeps it away from page script
 **only** `ROLE_SERVICE`. User tokens get 403 there, and service tokens get 403 on every user endpoint.
 
 **Key.** One HS256 secret, `JWT_SECRET` (at least 32 bytes), shared by all services through a Kubernetes Secret
-(EPIC-05). Startup fails without it. The secret is never logged (`JwtProperties.toString()` hides it). Tests use a
+(EPIC-03). Startup fails without it. The secret is never logged (`JwtProperties.toString()` hides it). Tests use a
 fixed test-only key in `services/monolith/src/test/resources/config/application.properties`.
 
 **CSRF.** No CSRF tokens. The browser never sends a `SameSite=Strict` cookie on a request started by another site,

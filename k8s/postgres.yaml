@@ -1,0 +1,110 @@
+# PostgreSQL for the whole platform: one instance, one schema and one user per service (docs/architecture.md §7).
+#
+# A StatefulSet instead of a Deployment: its pod gets a stable name (postgres-0) and keeps its own disk across
+# restarts. The disk is a PersistentVolumeClaim made from volumeClaimTemplates below (data-postgres-0). Deleting the pod
+# keeps the data; deleting the cluster (kind delete cluster) or the claim does not.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:18
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            # The image creates this database and owner on its first start.
+            - name: POSTGRES_DB
+              value: medinexus_db
+            - name: POSTGRES_USER
+              value: medinexus
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: POSTGRES_PASSWORD }
+            # Read by 10-init-schemas.sh to create the service users.
+            - name: IDENTITY_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: IDENTITY_DB_PASSWORD }
+            - name: CLINICAL_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: CLINICAL_DB_PASSWORD }
+            - name: MESSAGING_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: MESSAGING_DB_PASSWORD }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          # pg_isready over TCP: during the first start the image runs a temporary server on a local socket only
+          # (while 10-init-schemas.sh runs), so this only succeeds once the real server is up. Until the pod is ready,
+          # the DNS name `postgres` doesn't resolve, which is what the services' wait-for-postgres init containers wait
+          # for.
+          startupProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "medinexus", "-d", "medinexus_db"]
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "medinexus", "-d", "medinexus_db"]
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "medinexus", "-d", "medinexus_db"]
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          volumeMounts:
+            # The persistent disk. postgres:18 keeps its data under this folder (PGDATA=/var/lib/postgresql/18/docker).
+            - name: data
+              mountPath: /var/lib/postgresql
+            # The image runs scripts in this folder once, on an empty data directory.
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d/10-init-schemas.sh
+              subPath: 10-init-schemas.sh
+            # The SQL lives outside that folder, so the image doesn't also run it on its own without the passwords.
+            - name: init
+              mountPath: /medicore-init/init-schemas.sql
+              subPath: init-schemas.sql
+      volumes:
+        - name: init
+          configMap:
+            name: postgres-init
+            defaultMode: 0555
+  # One PersistentVolumeClaim per pod, created on first start and reused by the same pod name afterwards. kind's
+  # built-in provisioner (StorageClass "standard", the default) creates the disk as a folder on the kind node.
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+---
+# "Headless" Service (clusterIP: None): no load-balancing address, the DNS name `postgres` points straight at the pod.
+# This is the usual pair for a StatefulSet. Services connect to postgres:5432 (DB_URL in kustomization.yaml).
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  clusterIP: None
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

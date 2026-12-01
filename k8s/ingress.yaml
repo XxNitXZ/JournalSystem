@@ -1,0 +1,27 @@
+# The one way in from the browser: path-based routes to the Services (docs/architecture.md §8, "Ingress routes").
+#
+# An Ingress is only a list of rules; an Ingress controller in the cluster receives the traffic and applies them.
+# Only standard fields are used (no controller-specific annotations or ingressClassName), so the rules work with
+# whichever controller the cluster has (NIT-365).
+#
+# `Prefix` matches whole path segments (/api/patients matches /api/patients/me but not /api/patientsfoo), and the
+# longest matching prefix wins, so `/` only gets what no /api rule matched. /internal/** and /actuator/** have no rule
+# and land on MediPortal's nginx, which answers 404 for /api/... and never reaches a backend.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: medicore
+spec:
+  rules:
+    - http:
+        paths:
+          - { path: /api/auth, pathType: Prefix, backend: { service: { name: identity, port: { name: http } } } }
+          - { path: /api/journal-access, pathType: Prefix, backend: { service: { name: identity, port: { name: http } } } }
+          - { path: /api/journal-access-requests, pathType: Prefix, backend: { service: { name: identity, port: { name: http } } } }
+          - { path: /api/health, pathType: Prefix, backend: { service: { name: identity, port: { name: http } } } }
+          - { path: /api/patients, pathType: Prefix, backend: { service: { name: clinical, port: { name: http } } } }
+          - { path: /api/practitioners, pathType: Prefix, backend: { service: { name: clinical, port: { name: http } } } }
+          - { path: /api/organizations, pathType: Prefix, backend: { service: { name: clinical, port: { name: http } } } }
+          - { path: /api/messages, pathType: Prefix, backend: { service: { name: messaging, port: { name: http } } } }
+          # EPIC-04 adds /api/images → images:3000 and EPIC-05 adds /api/search → search:8080.
+          - { path: /, pathType: Prefix, backend: { service: { name: mediportal, port: { name: http } } } }

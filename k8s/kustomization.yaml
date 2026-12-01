@@ -1,0 +1,53 @@
+# The whole MediCore platform for the local kind cluster (EPIC-03). Create or update everything with:
+#
+#   kubectl apply -k k8s/
+#
+# `apply` is declarative: running it again only changes what differs from these files. See docs/architecture.md §8
+# for the service names, ports and Ingress routes.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Every object below goes into this namespace, so the cluster can be emptied with one `kubectl delete namespace`.
+namespace: medicore
+
+# Added to every object and to every pod, so `kubectl get all -l app.kubernetes.io/part-of=medicore` lists them all.
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: medicore
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - identity.yaml
+  - clinical.yaml
+  - messaging.yaml
+  - mediportal.yaml
+  - ingress.yaml
+
+configMapGenerator:
+  # Plain settings every backend service reads as environment variables. Service names are DNS names inside the
+  # cluster (the Service objects in the files above), and every service listens on 8080.
+  - name: medicore-config
+    literals:
+      - DB_URL=jdbc:postgresql://postgres:5432/medinexus_db
+      - IDENTITY_URL=http://identity:8080
+      - CLINICAL_URL=http://clinical:8080
+      - FHIR_BASE_URL=https://hapi-fhir.app.cloud.cbh.kth.se/fhir
+      # Plain http on localhost, so the cookie can't require HTTPS.
+      - JWT_COOKIE_SECURE=false
+  # What Postgres runs on its first start: create the schemas and service users (postgres.yaml).
+  - name: postgres-init
+    files:
+      - postgres/init-schemas.sql
+      - postgres/10-init-schemas.sh
+
+secretGenerator:
+  # Passwords and the JWT key, read from k8s/secrets.env. That file is gitignored: copy k8s/secrets.env.example and
+  # fill it in. Each pod only gets the keys it needs (see the env sections).
+  - name: medicore-secrets
+    envs:
+      - secrets.env
+
+# kustomize appends a hash of the contents to generated names (medicore-config-7f9c…) and updates every reference.
+# A changed setting or password therefore gives a new name, and the Deployments using it restart automatically.

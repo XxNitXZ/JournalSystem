@@ -1,14 +1,17 @@
-# Build context for the MediCore backend image (Dockerfile in this directory).
+# Build context for the backend images: infrastructure/spring-service/Dockerfile (identity, clinical, messaging) and
+# the Lab 1 infrastructure/medicore/Dockerfile (monolith, no longer deployed).
 #
-# Allow-list: everything is excluded except what the Maven build needs.
-# This keeps MediPortal/, infrastructure/, target/, IDE settings and any local
-# secret files out of the build context.
+# Allow-list: everything is excluded except what the Maven build needs. This keeps MediPortal/, infrastructure/,
+# target/, IDE settings and any local secret files out of the build context.
 *
 !pom.xml
 !mvnw
 !.mvn/
 !services/common/
 !services/monolith/
+!services/identity/
+!services/clinical/
+!services/messaging/
 services/*/target/
 
 # Never send local secrets, even if they end up inside an allowed directory.

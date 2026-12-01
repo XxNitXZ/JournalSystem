@@ -96,7 +96,8 @@ public class SecurityConfig {
                                 .permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/health",
                                 "/v3/api-docs/**", "/v3/api-docs.yaml", "/swagger-ui/**", "/swagger-ui.html").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
+                        // Kubernetes probes call /actuator/health/liveness and /readiness without a token (NIT-361).
+                        .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
                         // Service-to-service endpoints (EPIC-02); never reachable with a user token.
                         .requestMatchers("/internal/**").hasRole("SERVICE")
                         .requestMatchers(HttpMethod.GET, "/api/auth/me").hasAnyRole(USER_ROLES)

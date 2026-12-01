@@ -76,6 +76,17 @@ class SecurityRouteAccessTest {
         mvc.perform(get(path)).andExpect(status().isOk());
     }
 
+    /**
+     * Kubernetes probes send no token. Actuator isn't part of this web slice, so a permitted path answers 404 here
+     * (no handler); a path the security rules don't permit answers 401 before that. IdentityApplicationIntegrationTest
+     * checks the real 200 answers.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/actuator/health/liveness", "/actuator/health/readiness"})
+    void probePathsNeedNoToken(String path) throws Exception {
+        mvc.perform(get(path)).andExpect(status().isNotFound());
+    }
+
     @Test
     void publicRegistrationAndLoginRemainAvailable() throws Exception {
         UserDto user = new UserDto(42L, "user@example.com", Role.PATIENT);
