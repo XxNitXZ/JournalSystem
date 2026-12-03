@@ -1,0 +1,38 @@
+# The Ingress controller of the local kind cluster (NIT-365): Contour, with Envoy as the proxy. Install it once per
+# cluster, before the application:
+#
+#   kubectl apply -k k8s/ingress-controller
+#
+# Why Contour: Ingress NGINX, the controller in older kind guides, was retired by the Kubernetes project in March 2026
+# (no more security fixes). Contour is maintained (CNCF), implements the standard networking.k8s.io/v1 Ingress that
+# k8s/ingress.yaml uses, and runs Envoy as a DaemonSet with hostPort 80/443, which fits kind's extraPortMappings
+# (k8s/kind-config.yaml). Everything runs inside the cluster, so it works the same on Windows and macOS.
+#
+# Kept apart from k8s/kustomization.yaml: that one moves every object into the namespace `medicore`, while Contour
+# lives in its own namespace `projectcontour` and belongs to the cluster, not to the application.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  # Contour's official all-in-one manifest, pinned to release v1.33.8 (images ghcr.io/projectcontour/contour:v1.33.8
+  # and docker.io/envoyproxy/envoy:distroless-v1.38.9; tested against Kubernetes 1.35-1.37).
+  - https://raw.githubusercontent.com/projectcontour/contour/v1.33.8/examples/render/contour.yaml
+  - ingressclass.yaml
+
+patches:
+  # Envoy only on the node that receives ports 80/443 from the host (label set in k8s/kind-config.yaml).
+  - target:
+      kind: DaemonSet
+      name: envoy
+      namespace: projectcontour
+    patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: envoy
+        namespace: projectcontour
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              ingress-ready: "true"
