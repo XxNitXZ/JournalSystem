@@ -221,8 +221,10 @@ address, so all Spring and Quarkus services can use 8080.
 
 ### Ingress routes
 
-One Ingress at `http://localhost` (kind maps host ports 80/443 to the ingress controller, NIT-365). All rules use
-`pathType: Prefix`.
+One Ingress at `http://localhost` (kind maps host ports 80/443 to the ingress controller, NIT-365). The controller is
+Contour (Envoy), installed with `kubectl apply -k k8s/ingress-controller`; the Ingress names it with
+`ingressClassName: contour`. Ingress NGINX is not used: it was retired in March 2026. Cluster setup, scripts and
+operations: [`docs/kubernetes.md`](kubernetes.md). All rules use `pathType: Prefix`.
 
 | # | Path prefix | → Service:port | Covers |
 |---|---|---|---|

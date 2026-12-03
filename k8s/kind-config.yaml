@@ -1,0 +1,30 @@
+# The local Kubernetes cluster for MediCore (NIT-365): one kind node, which is a Docker container that runs the whole
+# cluster (control plane and workloads). Create it with:
+#
+#   kind create cluster --config k8s/kind-config.yaml
+#
+# This file is read by kind, not by kubectl: it is not part of k8s/kustomization.yaml. See k8s/README.md.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: medicore
+nodes:
+  - role: control-plane
+    # Pinned node image: kind v0.33.0's default (Kubernetes v1.37.0), with its digest so every machine gets exactly the
+    # same image. kubectl may be one minor version older or newer than the cluster (kubectl 1.36-1.38 work with 1.37),
+    # and Contour v1.33.8 is tested against Kubernetes 1.35-1.37.
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    # The ingress controller's Envoy pods run only on nodes with this label (k8s/ingress-controller).
+    labels:
+      ingress-ready: "true"
+    # Port 80 and 443 of this computer go to port 80 and 443 of the node container, where Envoy listens (hostPort).
+    # So http://localhost reaches the Ingress. 127.0.0.1 only: the cluster is not reachable from the local network.
+    # Works the same with Docker Desktop on Windows and macOS.
+    extraPortMappings:
+      - containerPort: 80
+        hostPort: 80
+        listenAddress: "127.0.0.1"
+        protocol: TCP
+      - containerPort: 443
+        hostPort: 443
+        listenAddress: "127.0.0.1"
+        protocol: TCP

@@ -1,0 +1,11 @@
+# An IngressClass names an Ingress controller. k8s/ingress.yaml sets `ingressClassName: contour`, so its rules are
+# handled by Contour and by no other controller that might be installed. Contour's manifest does not create this object.
+#
+# Not marked as the cluster's default class (ingressclass.kubernetes.io/is-default-class): every Ingress of MediCore
+# names its class explicitly.
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata:
+  name: contour
+spec:
+  controller: projectcontour.io/ingress-controller

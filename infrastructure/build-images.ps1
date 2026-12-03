@@ -13,21 +13,38 @@ $Tag = 'dev'
 $All = @('identity', 'clinical', 'messaging', 'mediportal')
 $Selected = if ($args.Count -gt 0) { $args } else { $All }
 
+# docker build writes its progress to stderr. Windows PowerShell 5.1 turns stderr lines into errors when the output is
+# redirected (a log file, CI, another script), which stopped the build at once (NIT-366). So stderr is shown as plain
+# text and success is judged by docker's exit code only.
+function Invoke-DockerBuild([string[]]$Arguments) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    # Write-Host shows the progress (and still follows *> redirection); the function itself returns only the exit code.
+    # A stderr line arrives as an ErrorRecord whose TargetObject is the original text.
+    try {
+        & docker build @Arguments 2>&1 | ForEach-Object {
+            if ($_ -is [System.Management.Automation.ErrorRecord]) { Write-Host "$($_.TargetObject)" } else { Write-Host "$_" }
+        }
+    } finally { $ErrorActionPreference = $previous }
+    return $LASTEXITCODE
+}
+
 foreach ($name in $Selected) {
     switch ($name) {
         { $_ -in 'identity', 'clinical', 'messaging' } {
             Write-Host "==> medicore-${name}:$Tag"
-            docker build -f infrastructure/spring-service/Dockerfile --build-arg "SERVICE=$name" -t "medicore-${name}:$Tag" .
+            $code = Invoke-DockerBuild @('-f', 'infrastructure/spring-service/Dockerfile', '--build-arg', "SERVICE=$name",
+                '-t', "medicore-${name}:$Tag", '.')
         }
         'mediportal' {
             Write-Host "==> medicore-mediportal:$Tag"
-            docker build -f infrastructure/mediportal/Dockerfile -t "medicore-mediportal:$Tag" MediPortal
+            $code = Invoke-DockerBuild @('-f', 'infrastructure/mediportal/Dockerfile', '-t', "medicore-mediportal:$Tag", 'MediPortal')
         }
         default {
             throw "Unknown image '$name'. Choose from: $($All -join ', ')"
         }
     }
-    if ($LASTEXITCODE -ne 0) { throw "Building $name failed (exit code $LASTEXITCODE)." }
+    if ($code -ne 0) { throw "Building $name failed (exit code $code)." }
 }
 
 Write-Host ''
