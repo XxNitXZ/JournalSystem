@@ -2,7 +2,7 @@
 # Rebuilds, reloads and restarts MediCore services after a code change (NIT-366). macOS and Linux; k8s/redeploy.ps1 on
 # Windows.
 #
-#   bash k8s/redeploy.sh                               all four services
+#   bash k8s/redeploy.sh                               all five services
 #   bash k8s/redeploy.sh identity mediportal           only these
 #   bash k8s/redeploy.sh --skip-build clinical         reload and restart without building
 #

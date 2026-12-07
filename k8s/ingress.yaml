@@ -25,5 +25,5 @@ spec:
           - { path: /api/practitioners, pathType: Prefix, backend: { service: { name: clinical, port: { name: http } } } }
           - { path: /api/organizations, pathType: Prefix, backend: { service: { name: clinical, port: { name: http } } } }
           - { path: /api/messages, pathType: Prefix, backend: { service: { name: messaging, port: { name: http } } } }
-          # EPIC-04 adds /api/images → images:3000 and EPIC-05 adds /api/search → search:8080.
+          - { path: /api/search, pathType: Prefix, backend: { service: { name: search, port: { name: http } } } }
           - { path: /, pathType: Prefix, backend: { service: { name: mediportal, port: { name: http } } } }

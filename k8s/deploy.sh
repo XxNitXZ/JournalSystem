@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys the whole MediCore platform (PostgreSQL, Identity, Clinical, Messaging, MediPortal) into the kind cluster and
+# Deploys the whole MediCore platform (PostgreSQL, Identity, Clinical, Messaging, Search, MediPortal) into the kind cluster and
 # waits until it is healthy (NIT-366). macOS and Linux; k8s/deploy.ps1 does the same on Windows.
 #
 #   bash k8s/deploy.sh

@@ -44,7 +44,8 @@ check('JavaScript bundle from MediPortal -> 200', r.status === 200 && /javascrip
 r = await anon.call('GET', '/api/health')
 check('/api/health -> Identity UP', r.status === 200 && r.json?.status === 'UP')
 for (const [path, svc] of [['/api/auth/me', 'identity'], ['/api/journal-access/me', 'identity'], ['/api/patients/me', 'clinical'],
-  ['/api/practitioners', 'clinical'], ['/api/organizations', 'clinical'], ['/api/messages/inbox', 'messaging']]) {
+  ['/api/practitioners', 'clinical'], ['/api/organizations', 'clinical'], ['/api/messages/inbox', 'messaging'],
+  ['/api/search/practitioners?name=an', 'search']]) {
   r = await anon.call('GET', path)
   check(`${path} routed to ${svc} (JSON 401 without login)`, r.status === 401 && r.type.includes('json'), `status=${r.status}`)
 }
@@ -102,6 +103,7 @@ check('PATIENT cannot list practitioners -> 403', (await c.patient.call('GET', '
 check('PATIENT cannot list organizations -> 403', (await c.patient.call('GET', '/api/organizations')).status === 403)
 check('PATIENT has no clinician inbox -> 403', (await c.patient.call('GET', '/api/messages/inbox')).status === 403)
 check('DOCTOR has no own patient record -> 403', (await c.doctor.call('GET', '/api/patients/me')).status === 403)
+check('PATIENT cannot use Search -> 403', (await c.patient.call('GET', '/api/search/practitioners?name=an')).status === 403)
 
 heading('4. Journal access (Identity <-> Clinical, internal service calls)')
 r = await c.patient.call('GET', '/api/journal-access/me')
@@ -126,6 +128,12 @@ r = await c.doctor.call('POST', '/api/patients/import/search', { mode: 'ID', val
 check('lookup of a non-existing FHIR patient ID -> 200, 0 hits (FHIR answered 404)', r.status === 200 && r.json?.patients?.length === 0, `status=${r.status}`)
 r = await c.doctor.call('GET', `/api/patients/syn-k8s-${tag}-missing`)
 check('unknown patient id -> 404', r.status === 404, `status=${r.status}`)
+
+r = await c.doctor.call('GET', '/api/search/practitioners?name=an&limit=2')
+check('DOCTOR searches practitioners via Search (Quarkus -> FHIR)', r.status === 200 && Array.isArray(r.json?.items)
+  && r.json.items.length <= 2 && r.json.limit === 2, `status=${r.status}`)
+r = await c.staff.call('GET', '/api/search/practitioners?name=a')
+check('Search rejects a too short name -> 400', r.status === 400, `status=${r.status}`)
 
 heading('6. Messaging (Messaging -> Identity for recipients)')
 r = await c.patient.call('GET', '/api/messages/recipients')

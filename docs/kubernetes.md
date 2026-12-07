@@ -1,6 +1,6 @@
 # MediCore on local Kubernetes (kind)
 
-How to run the whole MediCore platform (PostgreSQL, Identity, Clinical, Messaging, MediPortal) in a local Kubernetes
+How to run the whole MediCore platform (PostgreSQL, Identity, Clinical, Messaging, Search, MediPortal) in a local Kubernetes
 cluster, update it, look into it and recover it (EPIC-03, US-03.02: NIT-365, NIT-366, NIT-363, NIT-367). The service
 architecture itself is described in [architecture.md](architecture.md) (§7 schemas, §8 routes, §9 authentication).
 
@@ -28,7 +28,7 @@ scripts were run in Git Bash on Windows against the same cluster (`cluster-up.sh
 Windows (from the repository root):
 
 ```powershell
-.\k8s\cluster-up.ps1     # kind cluster + Contour + build and load the 4 images   (~3-6 min the first time)
+.\k8s\cluster-up.ps1     # kind cluster + Contour + build and load the 5 images   (~3-6 min the first time)
 .\k8s\deploy.ps1         # secrets (first time) + kubectl apply -k k8s/ + wait     (~2-3 min)
 start http://localhost
 ```
@@ -52,7 +52,7 @@ local development database into it; that copies real account data, so only use i
 | `k8s/deploy` | Creates `k8s/secrets.env` with random values if it does not exist (never overwrites it), runs `kubectl apply -k k8s/`, waits until PostgreSQL and all Deployments are ready and checks `http://localhost`. | yes |
 | `k8s/redeploy` | After a code change: builds the given services (default: all), loads them and runs `kubectl rollout restart`; waits for the new pods. Data is kept. `-SkipBuild` / `--skip-build`. | yes |
 | `k8s/reset` | **Destructive**, asks you to type `medicore`: `-Data` / `--data` deletes the namespace `medicore` with the cluster's database; `-Cluster` / `--cluster` deletes the whole kind cluster. `-Yes` / `--yes` skips the question. | – |
-| `infrastructure/build-images` | Builds `medicore-{identity,clinical,messaging,mediportal}:dev`. | yes |
+| `infrastructure/build-images` | Builds `medicore-{identity,clinical,messaging,search,mediportal}:dev`. | yes |
 | `k8s/generate-secrets` | Writes `k8s/secrets.env`; refuses to overwrite it. Called by `deploy` when needed. | yes |
 
 Every script stops at the first failing step with a message that names the step and, where useful, what to check.
@@ -116,8 +116,8 @@ Use `kubectl config use-context kind-medicore` once, or add `--context kind-medi
 
 - **Self-healing.** Deployments and the StatefulSet keep the declared number of pods: a deleted or crashed pod is
   replaced. A new pod receives traffic only after its readiness probe passes (Spring Boot
-  `/actuator/health/readiness`, PostgreSQL `pg_isready`); the liveness probe restarts a pod that stops answering.
-  Measured (NIT-367): after deleting all four application pods at once, every Service had a Ready endpoint again
+  `/actuator/health/readiness`, Search (Quarkus) `/q/health/ready`, PostgreSQL `pg_isready`); the liveness probe restarts a pod that stops answering.
+  Measured (NIT-367, before Search existed): after deleting all four application pods at once, every Service had a Ready endpoint again
   after about 20 s. With one replica per service, that is also how long the service is unavailable.
 - **Persistence.** PostgreSQL stores its data on the PersistentVolumeClaim `data-postgres-0` (1 Gi, kind's
   `standard` StorageClass). Deleting the pod keeps the data; the StatefulSet reattaches the same claim (verified:
@@ -127,7 +127,8 @@ Use `kubectl config use-context kind-medicore` once, or add `--context kind-medi
 - **Scaling.** The services keep no session state: the login is a JWT cookie that every replica verifies with the same
   `JWT_SECRET`, so a request can go to any replica. Only Identity has been scaled and tested (3 replicas: a cookie
   from any replica was accepted by all three, and Envoy spread the requests evenly).
-- **Resources.** Each Java service requests 100m CPU / 384 Mi and may use up to 768 Mi (heap 75 % of it); MediPortal
+- **Resources.** Each Spring service requests 100m CPU / 384 Mi and may use up to 768 Mi (heap 75 % of it); Search
+  (Quarkus) 50m / 128 Mi, up to 384 Mi (about 125 Mi at rest; the heap may grow to 75 % of the limit under load); MediPortal
   32–64 Mi; PostgreSQL 256–512 Mi. No CPU limits (they slow the JVM's start-up).
 
 ## 9. Secrets
@@ -145,7 +146,7 @@ http://localhost. They are the checks used for NIT-363 and NIT-367 and work the 
 
 | Script | What it checks | Writes |
 |---|---|---|
-| `verify-platform.mjs` | Ingress routes (Contour/Envoy) and that `/internal` and `/actuator` are not exposed; MediPortal; registration, login, JWT cookie, expired/tampered/service tokens, role checks; journal access request (Identity ↔ Clinical); Clinical reading from the FHIR server; messaging. | 4 new synthetic accounts and one message thread per run |
+| `verify-platform.mjs` | Ingress routes (Contour/Envoy) and that `/internal` and `/actuator` are not exposed; MediPortal; registration, login, JWT cookie, expired/tampered/service tokens, role checks; journal access request (Identity ↔ Clinical); Clinical reading from the FHIR server; Search (route, 401/403/400, a practitioner search via FHIR); messaging. | 4 new synthetic accounts and one message thread per run |
 | `verify-data.mjs` | Logs in again with the accounts of the last `verify-platform` run and finds the message thread and the journal access request. Run it after deleting pods, restarting the node or scaling. | nothing |
 | `verify-replicas.mjs` | Opens a `kubectl port-forward` to every Identity pod, logs in on each replica and checks that every other replica accepts the cookie; then 30 requests through Envoy. `--scale 3` scales Identity up first and back to its previous count afterwards. | nothing |
 
@@ -166,7 +167,7 @@ node k8s/tests/verify-platform.mjs
 kubectl --context kind-medicore -n medicore delete pod postgres-0          # database pod
 kubectl --context kind-medicore -n medicore wait --for=condition=Ready pod/postgres-0 --timeout=180s
 node k8s/tests/verify-data.mjs http://localhost after-postgres-delete
-kubectl --context kind-medicore -n medicore delete pod -l 'app in (identity,clinical,messaging,mediportal)'
+kubectl --context kind-medicore -n medicore delete pod -l 'app in (identity,clinical,messaging,search,mediportal)'
 kubectl --context kind-medicore -n medicore get endpointslices -w           # Ctrl+C when every Service is ready again
 node k8s/tests/verify-data.mjs http://localhost after-app-pods-delete
 node k8s/tests/verify-replicas.mjs --scale 3

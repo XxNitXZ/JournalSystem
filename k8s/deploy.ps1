@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Deploys the whole MediCore platform (PostgreSQL, Identity, Clinical, Messaging, MediPortal) into the kind cluster
+    Deploys the whole MediCore platform (PostgreSQL, Identity, Clinical, Messaging, Search, MediPortal) into the kind cluster
     and waits until it is healthy (NIT-366). k8s/deploy.sh does the same on macOS and Linux.
 
 .DESCRIPTION

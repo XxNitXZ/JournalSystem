@@ -10,7 +10,7 @@
     applied with .\k8s\deploy.ps1 instead.
 
 .EXAMPLE
-    .\k8s\redeploy.ps1                      all four services
+    .\k8s\redeploy.ps1                      all five services
     .\k8s\redeploy.ps1 identity mediportal  only these
     .\k8s\redeploy.ps1 -SkipBuild clinical  reload and restart without building
 #>

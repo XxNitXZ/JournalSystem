@@ -1,0 +1,70 @@
+# Search: reactive Quarkus service for read-only FHIR searches (EPIC-05, US-05.01). Reached at http://search:8080 by the
+# Ingress (/api/search). No database: it only calls the external FHIR server (FHIR_BASE_URL) and verifies the login
+# cookie with JWT_SECRET. See identity.yaml for what each part does; the differences are noted here.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: search
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: search
+  template:
+    metadata:
+      labels:
+        app: search
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      # No wait-for-postgres init container: Search has no database.
+      containers:
+        - name: search
+          image: medicore-search:dev
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: medicore-config
+          env:
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: JWT_SECRET }
+          # Quarkus in JVM mode needs less than the Spring services: about 125 Mi at rest (measured). The limit leaves
+          # room for the heap (75 % of the limit, Dockerfile) plus metaspace and Netty buffers under concurrent searches.
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 384Mi }
+          # Quarkus' health endpoints (smallrye-health) instead of Spring's /actuator/health/*. It starts in about a
+          # second, so the startup probe allows 60 s instead of 3 minutes.
+          startupProbe:
+            httpGet: { path: /q/health/started, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /q/health/ready, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /q/health/live, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: search
+spec:
+  type: ClusterIP
+  selector:
+    app: search
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

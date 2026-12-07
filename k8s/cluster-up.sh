@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Creates the local kind cluster `medicore` with the Ingress controller (Contour) and loads the four MediCore images
+# Creates the local kind cluster `medicore` with the Ingress controller (Contour) and loads the five MediCore images
 # (NIT-365, NIT-366). macOS and Linux; k8s/cluster-up.ps1 does the same on Windows.
 #
 #   bash k8s/cluster-up.sh                cluster + Contour + build and load all images

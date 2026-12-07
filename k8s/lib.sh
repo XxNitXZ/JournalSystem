@@ -8,7 +8,7 @@ REPO="$(cd "$K8S_DIR/.." && pwd)"
 CLUSTER_NAME=medicore
 CONTEXT="kind-$CLUSTER_NAME"   # every kubectl call names it, so another cluster can never be changed by accident
 NAMESPACE=medicore
-SERVICES=(identity clinical messaging mediportal)
+SERVICES=(identity clinical messaging search mediportal)
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
