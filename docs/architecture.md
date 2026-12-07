@@ -69,7 +69,6 @@ today, except `/v3/api-docs` and `/swagger-ui`.
 | GET | `/api/patients/{id}` | DOCTOR, STAFF | `PatientController` |
 | PATCH | `/api/patients/{id}` | DOCTOR, STAFF | `PatientController` |
 | GET | `/api/patients/me` | PATIENT | `PatientController` |
-| POST | `/api/patients/search` | DOCTOR, STAFF | `PatientController` (registry-restricted search, query in body) |
 | POST | `/api/patients/import/search` · `/api/patients/import` | DOCTOR, STAFF | `PatientImportController` |
 | GET, POST | `/api/patients/{id}/encounters` | DOCTOR, STAFF | `EncounterController` |
 | GET | `/api/patients/me/encounters` | PATIENT | `EncounterController` |

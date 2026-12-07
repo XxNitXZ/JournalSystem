@@ -203,6 +203,8 @@ try {
   check('rejected PATIENT B has no record -> 404 RECORD_NOT_LINKED', r.status === 404 && r.json?.code === 'RECORD_NOT_LINKED')
 
   // ---------------------------------------------------------------- 5
+  // Section 5's search uses the Lab 1 monolith's POST /api/patients/search. In Lab 2 the microservices answer it with
+  // 403; the Search service's POST /api/search/patients replaces it (EPIC-05, NIT-869).
   heading('5. Patient search, profile, edit, import')
   r = await doctor.call('POST', '/api/patients/search', { query: accounts.patientA.family })
   check('search by name finds A', r.status === 200 && r.json?.some((p) => p.id === accounts.patientA.fhirId))

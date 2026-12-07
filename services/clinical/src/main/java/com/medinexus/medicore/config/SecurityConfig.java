@@ -80,8 +80,6 @@ public class SecurityConfig {
                         .requestMatchers("/internal/**").hasRole("SERVICE")
                         // Register a new FHIR Patient.
                         .requestMatchers(HttpMethod.POST, "/api/patients").hasAnyRole("DOCTOR", "STAFF")
-                        // Search among MediCore's own Patients; the query is in the body, never in the URL.
-                        .requestMatchers(HttpMethod.POST, "/api/patients/search").hasAnyRole("DOCTOR", "STAFF")
                         // Import of existing FHIR Patients: discovery search on the FHIR server and registry entry.
                         .requestMatchers(HttpMethod.POST, "/api/patients/import", "/api/patients/import/search")
                                 .hasAnyRole("DOCTOR", "STAFF")

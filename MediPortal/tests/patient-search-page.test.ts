@@ -133,6 +133,16 @@ test('patient search page: API call, states, results and access', async (context
       assert.equal(canPageOn(false, 50), false)
     })
 
+    await context.test('the dashboards link to the patient search page (NIT-355); patients do not get it', () => {
+      const state = { user: null, loading: false, error: '', signIn: async () => {}, signOut: async () => {}, acceptSession: () => {} }
+      for (const role of ['DOCTOR', 'STAFF']) {
+        const html = renderRoute({ ...state, user: { id: 1, email: 'x@example.test', role } }, `/${role.toLowerCase()}`)
+        assert.match(html, /href="\/patients\/search"[^>]*>[\s\S]*?Find a patient/)
+      }
+      const patientHome = renderRoute({ ...state, user: { id: 2, email: 'p@example.test', role: 'PATIENT' } }, '/patient')
+      assert.doesNotMatch(patientHome, /patients\/search/)
+    })
+
     await context.test('doctors and staff get the page; patients and visitors do not', () => {
       const state = { user: null, loading: false, error: '', signIn: async () => {}, signOut: async () => {}, acceptSession: () => {} }
       for (const role of ['DOCTOR', 'STAFF']) {

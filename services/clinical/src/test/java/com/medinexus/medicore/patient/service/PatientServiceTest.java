@@ -353,54 +353,6 @@ class PatientServiceTest {
 
     // --- Search ---
 
-    private static Patient found(String id, String given, String family, String personnummer, String birthDate) {
-        Patient patient = new Patient();
-        patient.setId(id);
-        patient.addIdentifier().setSystem("http://electronichealth.se/identifier/personnummer").setValue(personnummer);
-        patient.addName().setUse(HumanName.NameUse.OFFICIAL).setFamily(family).addGiven(given);
-        patient.getBirthDateElement().setValueAsString(birthDate);
-        return patient;
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = Role.class, names = {"DOCTOR", "STAFF"})
-    void searchesOnlyKnownPatientsAndReturnsEveryMatchSorted(Role role, CapturedOutput output) {
-        storedRole(7L, role);
-        when(registry.knownIds()).thenReturn(List.of("a-1", "a-2", "b-1"));
-        when(patients.searchPatients(any(), eq(List.of("a-1", "a-2", "b-1")))).thenReturn(List.of(
-                found("b-1", "Tolvan", "Testsson", "198506152381", "1985-06-15"),
-                found("a-2", "Anna", "Testsson", "200002292381", "2000-02-29"),
-                found("a-1", "Anna", "Testsson", PERSONNUMMER, "1990-01-01")));
-
-        List<PatientDto> results = service.searchPatients(new UserDto(7L, "x@example.test", role), "  Testsson ");
-
-        // Identical names stay separate and are ordered by family name, given names and birth date.
-        assertThat(results).extracting(PatientDto::id).containsExactly("a-1", "a-2", "b-1");
-        assertThat(results.getFirst().identifiers().getFirst().value()).isEqualTo(PERSONNUMMER);
-        var criteria = org.mockito.ArgumentCaptor.forClass(com.medinexus.medicore.patient.dto.PatientSearchCriteria.class);
-        verify(patients).searchPatients(criteria.capture(), any());
-        assertThat(criteria.getValue().nameParts()).containsExactly("Testsson");
-        assertThat(output.getAll()).contains("Patient search: accountId=7, results=3");
-        assertNoPatientData(output.getAll());
-    }
-
-    @Test
-    void searchRequiresDoctorOrStaffAndAValidQueryAndNeverSearchesAnEmptyRegistry() {
-        storedRole(7L, Role.PATIENT);
-        assertThatThrownBy(() -> service.searchPatients(new UserDto(7L, "x@example.test", Role.DOCTOR), "Anna"))
-                .isInstanceOf(AccessDeniedException.class);
-        assertThatThrownBy(() -> service.searchPatients(null, "Anna")).isInstanceOf(AccessDeniedException.class);
-
-        storedRole(8L, Role.STAFF);
-        UserDto staff = new UserDto(8L, "x@example.test", Role.STAFF);
-        for (String invalid : new String[] {null, "", " ", "a", "Anna1", "Anna <script>", "199002301234", "a b c d e f"}) {
-            assertThatThrownBy(() -> service.searchPatients(staff, invalid)).isInstanceOf(IllegalArgumentException.class);
-        }
-        when(registry.knownIds()).thenReturn(List.of());
-        assertThat(service.searchPatients(staff, "Anna")).isEmpty();
-        verifyNoInteractions(patients);
-    }
-
     private static void assertNoPatientData(String log) {
         for (String forbidden : List.of(PERSONNUMMER, "198506152381", "Testsson", "Tolvan")) {
             assertThat(log.contains(forbidden)).as("log contains patient data").isFalse();

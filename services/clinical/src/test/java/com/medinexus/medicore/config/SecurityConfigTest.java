@@ -278,7 +278,6 @@ class SecurityConfigTest {
                 Arguments.of(Role.DOCTOR, "GET", "/api/patients/p1", true),
                 Arguments.of(Role.STAFF, "PATCH", "/api/patients/p1", true),
                 Arguments.of(Role.DOCTOR, "POST", "/api/patients/p1/observations", true),
-                Arguments.of(Role.STAFF, "POST", "/api/patients/search", true),
                 Arguments.of(Role.DOCTOR, "POST", "/api/patients/import/search", true),
                 Arguments.of(Role.STAFF, "GET", "/api/organizations", true));
     }
@@ -296,7 +295,9 @@ class SecurityConfigTest {
                 new String[] {"GET", "/api/patients"}, new String[] {"DELETE", "/api/patients/p1"},
                 new String[] {"PUT", "/api/patients/p1/notes"}, new String[] {"GET", "/api/messages"},
                 new String[] {"GET", "/api/auth/me"}, new String[] {"GET", "/api/journal-access/me"},
-                new String[] {"POST", "/actuator/health"}, new String[] {"GET", "/api/unmatched"})
+                new String[] {"POST", "/actuator/health"}, new String[] {"GET", "/api/unmatched"},
+                // The old patient search, replaced by the Search service (NIT-869).
+                new String[] {"POST", "/api/patients/search"})
                 .map(request -> Arguments.of(role, request[0], request[1])));
     }
 

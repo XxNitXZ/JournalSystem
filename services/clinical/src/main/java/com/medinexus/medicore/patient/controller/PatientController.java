@@ -1,7 +1,6 @@
 package com.medinexus.medicore.patient.controller;
 
 import java.net.URI;
-import java.util.List;
 import java.util.Map;
 
 import org.springframework.http.HttpStatus;
@@ -24,12 +23,10 @@ import com.medinexus.medicore.common.exception.ApiError;
 import com.medinexus.medicore.auth.dto.UserDto;
 import com.medinexus.medicore.fhir.client.DuplicatePatientException;
 import com.medinexus.medicore.fhir.client.FhirServerException;
-import com.medinexus.medicore.fhir.client.TooManyPatientsException;
 import com.medinexus.medicore.patient.dto.CreatePatientRequest;
 import com.medinexus.medicore.patient.dto.PatientDto;
 import com.medinexus.medicore.patient.dto.PatientProfileDto;
 import com.medinexus.medicore.patient.dto.UpdatePatientRequest;
-import com.medinexus.medicore.patient.dto.PatientSearchRequest;
 import com.medinexus.medicore.patient.service.OwnPatientRecordException;
 import com.medinexus.medicore.patient.service.PatientNotFoundException;
 import com.medinexus.medicore.patient.service.PatientRegistryException;
@@ -117,20 +114,6 @@ public class PatientController {
     @ExceptionHandler(PatientVersionConflictException.class)
     public ResponseEntity<ApiError> versionConflict() {
         return ApiError.response(HttpStatus.CONFLICT, "VERSION_CONFLICT");
-    }
-
-    /**
-     * Patient search by name or exact personnummer, limited to Patients known to MediCore. POST so that the
-     * search text (possibly a personnummer) is never part of a URL.
-     */
-    @PostMapping("/search")
-    public List<PatientDto> search(@AuthenticationPrincipal UserDto principal, @RequestBody PatientSearchRequest request) {
-        return patientService.searchPatients(principal, request.query());
-    }
-
-    @ExceptionHandler(TooManyPatientsException.class)
-    public ResponseEntity<ApiError> tooManyPatients() {
-        return ApiError.response(HttpStatus.UNPROCESSABLE_CONTENT, "TOO_MANY_RESULTS");
     }
 
     /** Created in FHIR but not recorded locally; the client must not register the Patient again. */

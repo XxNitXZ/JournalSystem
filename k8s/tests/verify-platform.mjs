@@ -114,8 +114,11 @@ r = await c.patient.call('GET', '/api/patients/me')
 check('PATIENT without linked record -> 403/404 from Clinical', [403, 404].includes(r.status), `status=${r.status} ${r.json?.code ?? ''}`)
 r = await c.doctor.call('GET', '/api/journal-access-requests')
 check('DOCTOR can list journal access requests -> 200', r.status === 200)
+r = await c.staff.call('POST', '/api/search/patients', { name: acc.patient.family })
+check('STAFF patient search via Search (registry only) -> 200', r.status === 200 && Array.isArray(r.json?.items),
+  `status=${r.status} count=${r.json?.items?.length ?? '?'}`)
 r = await c.staff.call('POST', '/api/patients/search', { query: acc.patient.family })
-check('STAFF patient search (registry only) -> 200', r.status === 200, `count=${Array.isArray(r.json) ? r.json.length : '?'}`)
+check('old Clinical patient search is gone -> 403 (no rule: denied)', r.status === 403, `status=${r.status}`)
 
 heading('5. Clinical + external KTH HAPI FHIR (read-only)')
 r = await c.doctor.call('GET', '/api/organizations')

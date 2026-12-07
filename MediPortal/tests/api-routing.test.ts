@@ -14,7 +14,7 @@ const CALLS: ReadonlyArray<[string, ServiceName]> = [
   ['/api/journal-access-requests', 'identity'], ['/api/journal-access-requests/pending/count', 'identity'],
   ['/api/journal-access-requests/5', 'identity'], ['/api/journal-access-requests/5/approve', 'identity'],
   ['/api/journal-access-requests/5/reject', 'identity'], ['/api/journal-access-requests/5/reopen', 'identity'],
-  ['/api/patients', 'clinical'], ['/api/patients/search', 'clinical'], ['/api/patients/import', 'clinical'],
+  ['/api/patients', 'clinical'], ['/api/patients/import', 'clinical'],
   ['/api/patients/import/search', 'clinical'], ['/api/patients/me', 'clinical'], ['/api/patients/syn%2Fp%201', 'clinical'],
   ['/api/patients/me/notes', 'clinical'], ['/api/patients/me/conditions', 'clinical'],
   ['/api/patients/me/encounters', 'clinical'], ['/api/patients/me/observations', 'clinical'],
