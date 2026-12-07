@@ -2,6 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createServer } from 'vite'
 
+
+/** Only the doctor and staff dashboards render this card (the side menu's link has another class). */
+const DASHBOARD_CARD = /class="action-card" href="\/patients\/search"/
+
 test('shared authentication drives patient navigation and routes', async (context) => {
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' })
   try {
@@ -55,12 +59,12 @@ test('shared authentication drives patient navigation and routes', async (contex
         assert.ok(html.includes(`href="/${page}"`))
         assert.ok(html.includes(`>${title}</h1>`))
         assert.match(html, /patient@example.com/)
-        assert.match(html, page === 'patient' ? /Send a message to a doctor or staff member/ : /future release/)
+        assert.match(html, page === 'patient' ? /Send a message to a doctor or staff member/ : DASHBOARD_CARD)
         for (const other of ['patient', 'doctor', 'staff'].filter((value) => value !== page)) {
           assert.ok(!html.includes(`href="/${other}"`))
           const denied = renderRoute({ ...state, user: { ...patient, role } }, `/${other}`)
           assert.ok(denied.includes(`available to ${other} accounts only`))
-          assert.doesNotMatch(denied, /future release/)
+          assert.doesNotMatch(denied, DASHBOARD_CARD)
           assert.doesNotMatch(denied, /Welcome,/)
         }
       })
@@ -72,17 +76,17 @@ test('shared authentication drives patient navigation and routes', async (contex
         const loading = renderRoute({ ...state, user, loading: true }, `/${page}`)
         assert.match(loading, /Checking your session/)
         assert.ok(!loading.includes(`href="/${page}"`))
-        assert.doesNotMatch(loading, /future release/)
+        assert.doesNotMatch(loading, DASHBOARD_CARD)
         const anonymous = renderRoute(state, `/${page}`)
         // Navigate redirects after mounting; server rendering must already hide the child.
         assert.doesNotMatch(anonymous, /Welcome,|accounts only|Checking your session/)
         assert.ok(!anonymous.includes(`href="/${page}"`))
-        assert.doesNotMatch(anonymous, /future release/)
+        assert.doesNotMatch(anonymous, DASHBOARD_CARD)
         const failed = renderRoute({ ...state, user, error: 'Session unavailable.' }, `/${page}`)
         assert.match(failed, /role="alert"/)
         assert.match(failed, /Session unavailable/)
         assert.ok(!failed.includes(`href="/${page}"`))
-        assert.doesNotMatch(failed, /future release/)
+        assert.doesNotMatch(failed, DASHBOARD_CARD)
       })
     }
 
