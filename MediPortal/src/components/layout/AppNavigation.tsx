@@ -1,4 +1,4 @@
-import { ClipboardCheck, Download, FolderSearch, Send, LayoutDashboard, UserPlus, UserRound, type LucideIcon, MessagesSquare } from 'lucide-react'
+import { CalendarDays, ClipboardCheck, Download, FolderSearch, Send, LayoutDashboard, UserPlus, UserRound, type LucideIcon, MessagesSquare } from 'lucide-react'
 import { NavLink } from 'react-router'
 import CountBadge from '../ui/CountBadge.tsx'
 import { useAuth } from '../../features/auth/AuthContext.ts'
@@ -25,12 +25,13 @@ function itemsFor(role: Role): NavItem[] {
   { to: '/patient/messages/new', label: 'Send a message', icon: Send }, account
   ]
   const search: NavItem = { to: '/patients/search', label: 'Find a patient', icon: FolderSearch }
+  const doctorDay: NavItem = { to: '/doctors/day', label: "Doctor's day", icon: CalendarDays }
   const register: NavItem = { to: '/patients/new', label: 'Register patient', icon: UserPlus }
   const importExisting: NavItem = { to: '/patients/import', label: 'Import patient', icon: Download }
   const inbox: NavItem = { to: `/${role.toLowerCase()}/inbox`, label: 'Patient inbox', icon: MessagesSquare }
-  if (role === 'STAFF') return [dashboard, search, register, importExisting, inbox, account]
+  if (role === 'STAFF') return [dashboard, search, doctorDay, register, importExisting, inbox, account]
   const requests: NavItem = { to: '/doctor/journal-requests', label: 'Journal requests', icon: ClipboardCheck, pendingCount: true }
-  return [dashboard, search, register, importExisting, inbox, requests, account]
+  return [dashboard, search, doctorDay, register, importExisting, inbox, requests, account]
 }
 
 const pendingLabel = (count: number) => `, ${count} awaiting review`

@@ -1,4 +1,4 @@
-import { ClipboardCheck, Download, Inbox, FolderSearch, Stethoscope, UserPlus, Users, type LucideIcon } from 'lucide-react'
+import { CalendarDays, ClipboardCheck, Download, FolderSearch, Inbox, Stethoscope, type LucideIcon, UserPlus, Users } from 'lucide-react'
 import ActionCard from '../../components/ui/ActionCard.tsx'
 import Alert from '../../components/ui/Alert.tsx'
 import CountBadge from '../../components/ui/CountBadge.tsx'
@@ -54,6 +54,8 @@ function ClinicalDashboard({ role }: ClinicalDashboardProps) {
         )}
         <ActionCard to="/patients/search" title="Find a patient" icon={FolderSearch}
           description="Search registered patients by name, personnummer or condition, and narrow by gender and birth date." />
+        <ActionCard to="/doctors/day" title="Doctor's day" icon={CalendarDays}
+          description="A doctor's encounters on a chosen day, and their patients." />
       </div>
 
       <Alert tone="info">
