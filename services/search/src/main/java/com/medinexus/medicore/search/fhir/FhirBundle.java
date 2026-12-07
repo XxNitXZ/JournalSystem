@@ -1,6 +1,9 @@
 package com.medinexus.medicore.search.fhir;
 
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
@@ -29,6 +32,25 @@ public record FhirBundle(String resourceType, String type, List<Link> link, List
         return links().stream().anyMatch(l -> "next".equals(l.relation()));
     }
 
+    /** A validated name split into words, for FHIR's repeated {@code name} parameters; null for no name. */
+    public static List<String> nameParts(String name) {
+        return name == null ? null : List.of(name.strip().split("\\s+"));
+    }
+
+    /** The official name if there is one, else the first; "Given Family", or the name's text; null if none. */
+    public static String displayName(List<HumanName> names) {
+        HumanName chosen = names.stream().filter(n -> "official".equals(n.use())).findFirst()
+                .orElse(names.isEmpty() ? null : names.get(0));
+        if (chosen == null) {
+            return null;
+        }
+        String built = Stream.concat(chosen.given() == null ? Stream.empty() : chosen.given().stream(),
+                        Stream.of(chosen.family()))
+                .filter(Objects::nonNull).map(String::strip).filter(s -> !s.isEmpty())
+                .collect(Collectors.joining(" "));
+        return built.isEmpty() ? chosen.text() : built;
+    }
+
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Link(String relation, String url) {
     }
@@ -42,13 +64,22 @@ public record FhirBundle(String resourceType, String type, List<Link> link, List
     public record Search(String mode) {
     }
 
-    /** The fields of a resource that Search reads; for now a Practitioner's id and names. */
+    /** The fields of a Practitioner or Patient that Search reads. Missing fields are null. */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Resource(String resourceType, String id, List<HumanName> name) {
+    public record Resource(String resourceType, String id, List<HumanName> name, List<Identifier> identifier,
+                           String birthDate, String gender) {
 
         public List<HumanName> names() {
             return name == null ? List.of() : name;
         }
+
+        public List<Identifier> identifiers() {
+            return identifier == null ? List.of() : identifier;
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Identifier(String system, String value) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

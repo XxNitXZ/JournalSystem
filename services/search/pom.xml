@@ -64,6 +64,11 @@
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-smallrye-jwt</artifactId>
         </dependency>
+        <!-- Signs the short service token Search sends to Clinical (C5), and test tokens. -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-smallrye-jwt-build</artifactId>
+        </dependency>
         <!-- /q/health/live and /q/health/ready for the Kubernetes probes. -->
         <dependency>
             <groupId>io.quarkus</groupId>
@@ -83,12 +88,6 @@
         <dependency>
             <groupId>io.rest-assured</groupId>
             <artifactId>rest-assured</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <!-- Signs test tokens (valid, expired, wrong key …). Test only: Search never issues tokens. -->
-        <dependency>
-            <groupId>io.quarkus</groupId>
-            <artifactId>quarkus-smallrye-jwt-build</artifactId>
             <scope>test</scope>
         </dependency>
         <!-- A fake FHIR server for tests, so they never call the real one. Standalone = shaded, no Jetty clashes. -->

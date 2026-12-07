@@ -237,7 +237,7 @@ operations: [`docs/kubernetes.md`](kubernetes.md). All rules use `pathType: Pref
 | 7 | `/api/organizations` | `clinical:8080` | |
 | 8 | `/api/messages` | `messaging:8080` | |
 | 9 | `/api/images` | `images:3000` | EPIC-04 |
-| 10 | `/api/search` | `search:8080` | EPIC-05 |
+| 10 | `/api/search` | `search:8080` | EPIC-05: `GET /practitioners?name=`, `POST /patients` (JSON body, so a personnummer is never in a URL or Envoy's access log) |
 | 11 | `/` | `mediportal:80` | the React app and its static files |
 
 **How matching works.** Kubernetes `Prefix` matches **whole path segments**: `/api/patients` matches
@@ -482,6 +482,12 @@ exactly this contract and `CLINICAL_URL` becomes `http://localhost:8092` (in Kub
 | C2 | `GET /internal/patients/{id}` | `200 {"id","givenNames":[…],"familyName","personnummerStatus","personnummer","gender","birthDate"}` | `JournalAccessService`: the record a doctor reviews, and the personnummer check on approve |
 | C3 | `POST /internal/registry/{id}` | `204` (the Patient exists in FHIR and is now in the registry; registering again changes nothing) | provisioning: link an account to an existing Patient (D5, D6) |
 | C4 | `GET /internal/practitioners/{id}` | `204` (the Practitioner exists in FHIR) | provisioning: link an account to an existing Practitioner (D6) |
+| C5 | `GET /internal/patients/registered-ids` | `200 {"ids":["…"]}` (sorted, possibly empty) | **Search** (NIT-353): restricts every patient search to these ids |
+
+**C5 (Search, EPIC-05).** Search calls it with its own 60-second service token (`sub=search`, signed with `JWT_SECRET`
+by `security.ServiceTokens`) before every patient search, then sends the ids to FHIR as `_id` in a form-encoded
+`POST /Patient/_search` (a GET URL would grow too long with many registered patients). Ids only: no names or
+personnummer. An empty list gives an empty result without calling FHIR.
 
 **Details:**
 - **C1** searches FHIR **only among registered patients** (the same exact-personnummer search as Lab 1's matcher). It

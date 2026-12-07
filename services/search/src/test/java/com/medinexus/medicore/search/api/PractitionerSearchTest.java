@@ -80,6 +80,17 @@ class PractitionerSearchTest {
     }
 
     @Test
+    void aFullNameIsSentAsOneNameParameterPerWord() {
+        fhirAnswers("""
+                {"resourceType":"Bundle","type":"searchset"}""");
+
+        asDoctor().queryParam("name", "Ana Martinez").when().get("/api/search/practitioners").then().statusCode(200);
+
+        fhir.verify(getRequestedFor(urlPathEqualTo("/fhir/Practitioner"))
+                .withQueryParam("name", equalTo("Ana")).withQueryParam("name", equalTo("Martinez")));
+    }
+
+    @Test
     void emptyResultIsAnEmptyPage() {
         fhirAnswers("""
                 {"resourceType":"Bundle","type":"searchset","total":0,"link":[{"relation":"self","url":"x"}]}""");
@@ -157,9 +168,9 @@ class PractitionerSearchTest {
         asDoctor().queryParam("name", "Ana").when().get("/api/search/practitioners").then().statusCode(502);
     }
 
-    /** Like Clinical: FHIR or a proxy in front of it saying 502/503/504 means FHIR is unavailable. */
+    /** FHIR or a proxy in front of it saying 502/503 means FHIR is unavailable. */
     @ParameterizedTest
-    @ValueSource(ints = {502, 503, 504})
+    @ValueSource(ints = {502, 503})
     void fhirGatewayErrorsGive503(int fhirStatus) {
         fhir.stubFor(get(urlPathEqualTo("/fhir/Practitioner")).willReturn(aResponse().withStatus(fhirStatus)));
 
@@ -168,13 +179,22 @@ class PractitionerSearchTest {
     }
 
     @Test
-    void fhirTimeoutGives503() {
+    void fhirGatewayTimeoutGives504() {
+        fhir.stubFor(get(urlPathEqualTo("/fhir/Practitioner")).willReturn(aResponse().withStatus(504)));
+
+        asDoctor().queryParam("name", "Ana").when().get("/api/search/practitioners")
+                .then().statusCode(504).body("status", is(504));
+    }
+
+    /** NIT-351/352: a FHIR timeout gives 504. */
+    @Test
+    void fhirTimeoutGives504() {
         fhir.stubFor(get(urlPathEqualTo("/fhir/Practitioner")).willReturn(aResponse().withStatus(200)
                 .withHeader("Content-Type", FHIR_JSON).withBody("{\"resourceType\":\"Bundle\",\"type\":\"searchset\"}")
                 .withFixedDelay(FakeFhirServer.READ_TIMEOUT_MS + 1000)));
 
         asDoctor().queryParam("name", "Ana").when().get("/api/search/practitioners")
-                .then().statusCode(503).body("status", is(503));
+                .then().statusCode(504).body("status", is(504));
     }
 
     @Test

@@ -30,8 +30,8 @@ import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Practitioner;
 
 /**
- * The Clinical endpoints Identity calls (docs/architecture.md §12, C1–C4), moved here unchanged from the monolith in
- * NIT-333 (same paths, parameters, answers and error codes). Only service tokens reach them ({@code /internal/**}
+ * The Clinical endpoints other services call (docs/architecture.md §12): C1–C4 for Identity, moved here unchanged from
+ * the monolith in NIT-333 (same paths, parameters, answers and error codes), and C5 for Search (NIT-353). Only service tokens reach them ({@code /internal/**}
  * requires ROLE_SERVICE in {@code config.SecurityConfig}); the Ingress never routes them.
  */
 @RestController
@@ -50,6 +50,10 @@ public class ClinicalInternalController {
     /** C2: what a doctor reviews before approving journal access. */
     public record PatientRecord(String id, List<String> givenNames, String familyName, String personnummerStatus,
             String personnummer, String gender, String birthDate) {
+    }
+
+    /** C5: the FHIR ids of the patients known to MediCore, sorted. */
+    public record RegisteredIds(List<String> ids) {
     }
 
     private final PatientRegistry registry;
@@ -89,6 +93,15 @@ public class ClinicalInternalController {
                 })
                 .toList();
         return new RegisteredRecords(records);
+    }
+
+    /**
+     * C5: which patients Search may show (NIT-353). Search restricts every patient search to these ids, the same set
+     * Clinical's own patient search uses ({@code knownIds}). Ids only: no names or personnummer leave Clinical here.
+     */
+    @GetMapping("/internal/patients/registered-ids")
+    public RegisteredIds registeredIds() {
+        return new RegisteredIds(registry.knownIds());
     }
 
     /** C2: the record of a known patient, as a doctor reviews it. */

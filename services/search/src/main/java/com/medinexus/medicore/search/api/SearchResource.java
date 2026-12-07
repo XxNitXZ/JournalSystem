@@ -8,24 +8,32 @@ import org.eclipse.microprofile.openapi.annotations.parameters.Parameter;
 import org.eclipse.microprofile.openapi.annotations.responses.APIResponse;
 import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 
+import com.medinexus.medicore.search.patient.PatientSearchRequest;
+import com.medinexus.medicore.search.patient.PatientSearchService;
+import com.medinexus.medicore.search.patient.PatientSummary;
+import com.medinexus.medicore.search.patient.Personnummer;
 import com.medinexus.medicore.search.practitioner.PractitionerPage;
 import com.medinexus.medicore.search.practitioner.PractitionerSearchService;
 
 import io.smallrye.mutiny.Uni;
 import jakarta.annotation.security.RolesAllowed;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 
 /**
- * The Search API under /api/search (routed by the Ingress in task 4). Methods return {@link Uni}, so Quarkus REST runs
+ * The Search API under /api/search (routed by the Ingress). Methods return {@link Uni}, so Quarkus REST runs
  * them on the non-blocking event loop: the request waits for FHIR without holding a thread.
  *
  * <p>Only signed-in doctors and staff: no token gives 401, a patient's or a service token gives 403
@@ -46,9 +54,11 @@ public class SearchResource {
     static final int MAX_LIMIT = 50;
 
     private final PractitionerSearchService practitioners;
+    private final PatientSearchService patients;
 
-    public SearchResource(PractitionerSearchService practitioners) {
+    public SearchResource(PractitionerSearchService practitioners, PatientSearchService patients) {
         this.practitioners = practitioners;
+        this.patients = patients;
     }
 
     @GET
@@ -65,7 +75,9 @@ public class SearchResource {
             content = @Content(schema = @Schema(implementation = ApiError.class)))
     @APIResponse(responseCode = "502", description = "FHIR gave an invalid answer",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
-    @APIResponse(responseCode = "503", description = "FHIR is unavailable or did not answer in time",
+    @APIResponse(responseCode = "503", description = "FHIR is unavailable",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "504", description = "FHIR did not answer in time",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
     public Uni<PractitionerPage> searchPractitioners(
             // The OpenAPI schema gets a simpler pattern than the server's: Swagger UI checks input with a JavaScript
@@ -80,5 +92,38 @@ public class SearchResource {
             @Parameter(description = "Number of results to skip")
             @QueryParam("offset") @DefaultValue("0") @Min(0) @Max(10_000) int offset) {
         return practitioners.search(name, limit, offset);
+    }
+
+    @POST
+    @Path("/patients")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Operation(summary = "Search registered patients by name and/or personnummer",
+            description = "Only patients registered in MediCore. POST with a JSON body so that a personnummer never "
+                    + "appears in a URL or access log. Each word of the name matches the start of a name part "
+                    + "(\"ander\" finds \"Andersson\", \"Maja Skog\" needs both); the personnummer must match exactly. "
+                    + "Give at least one; both narrow the search. Sorted by family name, given name, birth date and id.")
+    @APIResponse(responseCode = "200", description = "A page of patients (possibly empty)")
+    @APIResponse(responseCode = "400", description = "Neither name nor personnummer, an invalid value, or no body",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "401", description = "Not signed in, or the token is invalid or expired",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "403", description = "Signed in, but not as DOCTOR or STAFF",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "502", description = "FHIR or Clinical gave an invalid answer",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "503", description = "FHIR or Clinical is unavailable",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "504", description = "FHIR or Clinical did not answer in time",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    public Uni<PatientSummary.Page> searchPatients(@Valid PatientSearchRequest request) {
+        // Never "every patient": no body, or neither name nor identifier, is a bad request (NIT-353).
+        if (request == null || (request.name() == null && request.identifier() == null)) {
+            throw new BadRequestException();
+        }
+        String personnummer = request.identifier() == null ? null : Personnummer.canonical(request.identifier());
+        if (request.identifier() != null && personnummer == null) {
+            throw new BadRequestException();   // 12 digits, but not a real date
+        }
+        return patients.search(request.name(), personnummer, request.limitOrDefault(), request.offsetOrDefault());
     }
 }

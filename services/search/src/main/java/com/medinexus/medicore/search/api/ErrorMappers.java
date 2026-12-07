@@ -3,7 +3,10 @@ package com.medinexus.medicore.search.api;
 import org.jboss.logging.Logger;
 import org.jboss.resteasy.reactive.server.ServerExceptionMapper;
 
-import com.medinexus.medicore.search.fhir.FhirFailure;
+import com.medinexus.medicore.search.fhir.UpstreamFailure;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 
 import io.quarkus.security.AuthenticationFailedException;
 import io.quarkus.security.ForbiddenException;
@@ -41,6 +44,24 @@ public class ErrorMappers {
         return respond(returnValue ? 500 : 400);
     }
 
+    /**
+     * A request body that isn't valid JSON or has a value of the wrong type ({@code "limit":"abc"}). Replaces Quarkus'
+     * built-in mapper, whose body describes the problem and can repeat the input (a personnummer).
+     */
+    @ServerExceptionMapper
+    public Response unreadableBody(JsonProcessingException e) {
+        return respond(400);
+    }
+
+    /**
+     * A JSON value of the wrong type. Quarkus has a built-in mapper for exactly this type (it would win over the one
+     * above, answer with an empty body, and in dev mode describe the input), so it gets its own.
+     */
+    @ServerExceptionMapper
+    public Response wrongValueType(MismatchedInputException e) {
+        return respond(400);
+    }
+
     /** No token, or one that failed verification (signature, expiry, issuer, claim shape). */
     @ServerExceptionMapper({UnauthorizedException.class, AuthenticationFailedException.class})
     public Response unauthenticated(RuntimeException e) {
@@ -54,8 +75,13 @@ public class ErrorMappers {
     }
 
     @ServerExceptionMapper
-    public Response fhir(FhirFailure e) {
-        return respond(e.type() == FhirFailure.Type.UNAVAILABLE ? 503 : 502);
+    /** FHIR or Clinical gave no usable answer: 504 timeout, 503 unavailable, 502 invalid answer (NIT-351). */
+    public Response upstream(UpstreamFailure e) {
+        return respond(switch (e.type()) {
+            case TIMEOUT -> 504;
+            case UNAVAILABLE -> 503;
+            case INVALID -> 502;
+        });
     }
 
     /**

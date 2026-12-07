@@ -69,6 +69,27 @@ class ClinicalInternalControllerTest {
     }
 
     @Test
+    void c5ListsTheKnownIdsForServices() throws Exception {
+        when(registry.knownIds()).thenReturn(List.of("fhir-1", "fhir-2"));
+
+        mvc.perform(asService(get("/internal/patients/registered-ids")))
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"ids\":[\"fhir-1\",\"fhir-2\"]}", JsonCompareMode.STRICT));
+        verifyNoInteractions(patients, practitioners);
+    }
+
+    @Test
+    void c5IsForServicesOnly() throws Exception {
+        mvc.perform(get("/internal/patients/registered-ids")).andExpect(status().isUnauthorized());
+        for (Role role : Role.values()) {
+            mvc.perform(get("/internal/patients/registered-ids").cookie(TestTokens.cookieFor(
+                    new UserClaims(42L, "user@example.test", role, null, null, null, null))))
+                    .andExpect(status().isForbidden()).andExpect(genericError());
+        }
+        verifyNoInteractions(registry);
+    }
+
+    @Test
     void onlyServiceTokensGetIn() throws Exception {
         mvc.perform(get("/internal/patients/fhir-1")).andExpect(status().isUnauthorized()).andExpect(genericError());
         for (Role role : Role.values()) {
