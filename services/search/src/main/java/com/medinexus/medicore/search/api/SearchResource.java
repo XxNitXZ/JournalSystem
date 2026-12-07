@@ -1,5 +1,8 @@
 package com.medinexus.medicore.search.api;
 
+import java.time.DateTimeException;
+import java.time.LocalDate;
+
 import org.eclipse.microprofile.openapi.annotations.Operation;
 import org.eclipse.microprofile.openapi.annotations.enums.SchemaType;
 import org.eclipse.microprofile.openapi.annotations.media.Content;
@@ -8,6 +11,7 @@ import org.eclipse.microprofile.openapi.annotations.parameters.Parameter;
 import org.eclipse.microprofile.openapi.annotations.responses.APIResponse;
 import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 
+import com.medinexus.medicore.search.patient.PatientCriteria;
 import com.medinexus.medicore.search.patient.PatientSearchRequest;
 import com.medinexus.medicore.search.patient.PatientSearchService;
 import com.medinexus.medicore.search.patient.PatientSummary;
@@ -97,33 +101,51 @@ public class SearchResource {
     @POST
     @Path("/patients")
     @Consumes(MediaType.APPLICATION_JSON)
-    @Operation(summary = "Search registered patients by name and/or personnummer",
+    @Operation(summary = "Search registered patients by name, personnummer, condition, gender and birth date",
             description = "Only patients registered in MediCore. POST with a JSON body so that a personnummer never "
                     + "appears in a URL or access log. Each word of the name matches the start of a name part "
                     + "(\"ander\" finds \"Andersson\", \"Maja Skog\" needs both); the personnummer must match exactly. "
-                    + "Give at least one; both narrow the search. Sorted by family name, given name, birth date and id.")
+                    + "A condition matches the start of a Condition's text (\"diab\" finds \"Diabetes mellitus type 2\"); "
+                    + "each patient appears once. At least one of name, personnummer and condition is required; gender "
+                    + "and the birth-date range only narrow the search. Sorted by family name, given name, birth date "
+                    + "and id. At most 50 per page; hasMore says whether there are more.")
     @APIResponse(responseCode = "200", description = "A page of patients (possibly empty)")
-    @APIResponse(responseCode = "400", description = "Neither name nor personnummer, an invalid value, or no body",
+    @APIResponse(responseCode = "400", description = "No name, personnummer or condition, an invalid value, a birth-date "
+            + "range that ends before it starts, or no body",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
     @APIResponse(responseCode = "401", description = "Not signed in, or the token is invalid or expired",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
     @APIResponse(responseCode = "403", description = "Signed in, but not as DOCTOR or STAFF",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
-    @APIResponse(responseCode = "502", description = "FHIR or Clinical gave an invalid answer",
+    @APIResponse(responseCode = "502", description = "FHIR or Clinical gave an invalid answer, or a condition matches "
+            + "more than 10,000 Conditions among the registered patients (then narrow the condition text)",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
     @APIResponse(responseCode = "503", description = "FHIR or Clinical is unavailable",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
     @APIResponse(responseCode = "504", description = "FHIR or Clinical did not answer in time",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
     public Uni<PatientSummary.Page> searchPatients(@Valid PatientSearchRequest request) {
-        // Never "every patient": no body, or neither name nor identifier, is a bad request (NIT-353).
-        if (request == null || (request.name() == null && request.identifier() == null)) {
+        // Never "every patient" (NIT-353): a main criterion is required; gender and birth dates only narrow (NIT-354).
+        if (request == null || (request.name() == null && request.identifier() == null && request.condition() == null)) {
             throw new BadRequestException();
         }
         String personnummer = request.identifier() == null ? null : Personnummer.canonical(request.identifier());
         if (request.identifier() != null && personnummer == null) {
             throw new BadRequestException();   // 12 digits, but not a real date
         }
-        return patients.search(request.name(), personnummer, request.limitOrDefault(), request.offsetOrDefault());
+        LocalDate from;
+        LocalDate to;
+        try {
+            from = request.birthdateFromDate();
+            to = request.birthdateToDate();
+        } catch (DateTimeException notARealDate) {
+            throw new BadRequestException();
+        }
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new BadRequestException();
+        }
+        PatientCriteria criteria = new PatientCriteria(request.name(), personnummer, request.condition(),
+                request.gender(), from, to);
+        return patients.search(criteria, request.limitOrDefault(), request.offsetOrDefault());
     }
 }

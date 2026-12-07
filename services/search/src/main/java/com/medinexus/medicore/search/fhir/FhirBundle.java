@@ -67,7 +67,7 @@ public record FhirBundle(String resourceType, String type, List<Link> link, List
     /** The fields of a Practitioner or Patient that Search reads. Missing fields are null. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Resource(String resourceType, String id, List<HumanName> name, List<Identifier> identifier,
-                           String birthDate, String gender) {
+                           String birthDate, String gender, Reference subject) {
 
         public List<HumanName> names() {
             return name == null ? List.of() : name;
@@ -75,6 +75,25 @@ public record FhirBundle(String resourceType, String type, List<Link> link, List
 
         public List<Identifier> identifiers() {
             return identifier == null ? List.of() : identifier;
+        }
+    }
+
+    /** A reference such as {@code Patient/123} (or a full URL ending in it). */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Reference(String reference) {
+
+        /** "Patient/{id}", optionally after a base URL and before "/_history/{version}". */
+        private static final java.util.regex.Pattern PATIENT =
+                java.util.regex.Pattern.compile("^(?:https?://[^\\s]+/)?Patient/([A-Za-z0-9.-]{1,64})(?:/_history/[^/]+)?$");
+
+        /** The Patient id this points to, or null if it isn't exactly a reference to a Patient. */
+        public String patientId() {
+            if (reference == null) {
+                return null;
+            }
+            // Exactly one "Patient/" segment: "https://x/Patient/9/Patient/1" isn't a reference to patient 1.
+            java.util.regex.Matcher m = PATIENT.matcher(reference);
+            return m.matches() && reference.indexOf("Patient/") == reference.lastIndexOf("Patient/") ? m.group(1) : null;
         }
     }
 

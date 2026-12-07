@@ -54,8 +54,29 @@ public interface FhirClient {
     Uni<FhirBundle> searchPatients(@FormParam("_id") String ids,
                                    @FormParam("name") List<String> nameParts,
                                    @FormParam("identifier") String identifier,
+                                   @FormParam("gender") String gender,
+                                   @FormParam("birthdate") List<String> birthdate,
                                    @FormParam("_count") int count,
                                    @FormParam("_offset") int offset,
                                    @FormParam("_sort") String sort,
                                    @FormParam("_elements") String elements);
+
+    /**
+     * {@code POST /Condition/_search} (NIT-354): Conditions whose text starts with {@code text} (on the KTH server
+     * {@code code:text} matches the start of the whole text, case-insensitive: "diab" finds "Diabetes mellitus type 2",
+     * "migraine" doesn't find "Chronic intractable migraine"), limited to the given subjects
+     * ({@code Patient/a,Patient/b}). {@code excludedStatuses} are verification statuses to leave out, one
+     * {@code verification-status:not} parameter each (all must hold); Conditions without a status stay in.
+     * Sorted by id so offset paging is stable.
+     */
+    @POST
+    @Path("/Condition/_search")
+    @Consumes(MediaType.APPLICATION_FORM_URLENCODED)
+    Uni<FhirBundle> searchConditions(@FormParam("code:text") String text,
+                                     @FormParam("subject") String subjects,
+                                     @FormParam("verification-status:not") List<String> excludedStatuses,
+                                     @FormParam("_count") int count,
+                                     @FormParam("_offset") int offset,
+                                     @FormParam("_sort") String sort,
+                                     @FormParam("_elements") String elements);
 }
