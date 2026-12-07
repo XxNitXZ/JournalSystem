@@ -64,10 +64,24 @@ public record FhirBundle(String resourceType, String type, List<Link> link, List
     public record Search(String mode) {
     }
 
-    /** The fields of a Practitioner or Patient that Search reads. Missing fields are null. */
+    /** The fields of a Practitioner, Patient, Condition or Encounter that Search reads. Missing fields are null. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Resource(String resourceType, String id, List<HumanName> name, List<Identifier> identifier,
-                           String birthDate, String gender, Reference subject) {
+                           String birthDate, String gender, Reference subject, Period period,
+                           List<CodeableConcept> type, String status) {
+
+        /** An Encounter's type as text: the first type's text, else its first coding's display; null if none. */
+        public String typeText() {
+            if (type == null || type.isEmpty() || type.get(0) == null) {
+                return null;
+            }
+            CodeableConcept first = type.get(0);
+            if (first.text() != null && !first.text().isBlank()) {
+                return first.text();
+            }
+            return first.coding() == null ? null : first.coding().stream()
+                    .map(Coding::display).filter(d -> d != null && !d.isBlank()).findFirst().orElse(null);
+        }
 
         public List<HumanName> names() {
             return name == null ? List.of() : name;
@@ -76,6 +90,19 @@ public record FhirBundle(String resourceType, String type, List<Link> link, List
         public List<Identifier> identifiers() {
             return identifier == null ? List.of() : identifier;
         }
+    }
+
+    /** A FHIR period: start and end as FHIR dateTime strings (with offset, or less precise). */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Period(String start, String end) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record CodeableConcept(String text, List<Coding> coding) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Coding(String system, String code, String display) {
     }
 
     /** A reference such as {@code Patient/123} (or a full URL ending in it). */

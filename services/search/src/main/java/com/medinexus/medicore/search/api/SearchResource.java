@@ -19,9 +19,12 @@ import com.medinexus.medicore.search.patient.PatientSearchService;
 import com.medinexus.medicore.search.patient.PatientSummary;
 import com.medinexus.medicore.search.patient.Personnummer;
 import com.medinexus.medicore.search.practitioner.PractitionerPage;
+import com.medinexus.medicore.search.practitioner.PractitionerEncounters;
+import com.medinexus.medicore.search.practitioner.PractitionerEncountersService;
 import com.medinexus.medicore.search.practitioner.PractitionerPatients;
 import com.medinexus.medicore.search.practitioner.PractitionerPatientsService;
 import com.medinexus.medicore.search.practitioner.PractitionerSearchService;
+import com.medinexus.medicore.search.practitioner.StockholmDay;
 
 import io.smallrye.mutiny.Uni;
 import jakarta.annotation.security.RolesAllowed;
@@ -68,13 +71,16 @@ public class SearchResource {
     private final PractitionerSearchService practitioners;
     private final PatientSearchService patients;
     private final PractitionerPatientsService practitionerPatients;
+    private final PractitionerEncountersService practitionerEncounters;
     private final JsonWebToken token;
 
     public SearchResource(PractitionerSearchService practitioners, PatientSearchService patients,
-                          PractitionerPatientsService practitionerPatients, JsonWebToken token) {
+                          PractitionerPatientsService practitionerPatients,
+                          PractitionerEncountersService practitionerEncounters, JsonWebToken token) {
         this.practitioners = practitioners;
         this.patients = patients;
         this.practitionerPatients = practitionerPatients;
+        this.practitionerEncounters = practitionerEncounters;
         this.token = token;
     }
 
@@ -93,6 +99,42 @@ public class SearchResource {
             throw new BadRequestException();
         }
         return id;
+    }
+
+    @GET
+    @Path("/practitioners/{id}/encounters")
+    @Operation(summary = "A doctor's encounters on one day",
+            description = "The Encounters with registered patients where this practitioner is a participant and that start "
+                    + "on the given day in Stockholm time (00:00 to 00:00, including the 23- and 25-hour days when the "
+                    + "clocks change), sorted by start time, each with its patient. {id} is a FHIR Practitioner id or "
+                    + "\"me\". A day without encounters gives an empty list.")
+    @APIResponse(responseCode = "200", description = "The encounters (possibly none)")
+    @APIResponse(responseCode = "400", description = "A missing or invalid date (YYYY-MM-DD), an invalid id, or \"me\" "
+            + "for an account without a practitioner", content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "401", description = "Not signed in, or the token is invalid or expired",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "403", description = "Signed in, but not as DOCTOR or STAFF",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "502", description = "FHIR or Clinical gave an invalid answer",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "503", description = "FHIR or Clinical is unavailable",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "504", description = "FHIR or Clinical did not answer in time",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    public Uni<PractitionerEncounters> practitionerEncounters(
+            @Parameter(description = "FHIR Practitioner id, or \"me\"", example = "me")
+            @PathParam("id") @Pattern(regexp = PRACTITIONER_ID) String id,
+            // Years 1900-9999 only: outside them the bounds aren't plain FHIR dateTimes (a "+" year above 9999,
+            // local mean time offsets with seconds before 1900), which FHIR would reject.
+            @Parameter(description = "The day, YYYY-MM-DD (Stockholm time), year 1900-9999", example = "2026-11-12")
+            @QueryParam("date") @NotNull @Pattern(regexp = "^(19|[2-9][0-9])[0-9]{2}-[0-9]{2}-[0-9]{2}$") String date) {
+        LocalDate day;
+        try {
+            day = LocalDate.parse(date);
+        } catch (DateTimeException notARealDate) {
+            throw new BadRequestException();
+        }
+        return practitionerEncounters.onDay(practitionerId(id), StockholmDay.of(day));
     }
 
     @GET
