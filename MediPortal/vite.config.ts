@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => {
     identity: env.MEDIPORTAL_IDENTITY_URL,
     clinical: env.MEDIPORTAL_CLINICAL_URL,
     messaging: env.MEDIPORTAL_MESSAGING_URL,
+    search: env.MEDIPORTAL_SEARCH_URL,
   })
   return {
     plugins: [react()],

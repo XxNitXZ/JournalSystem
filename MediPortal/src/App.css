@@ -1541,3 +1541,20 @@ fieldset:disabled .btn {
   color: var(--color-danger);
   font-size: var(--text-sm);
 }
+
+/* Patient search page (NIT-355): the six criteria in a responsive grid. */
+.patient-search__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: var(--space-3);
+}
+
+.patient-search__results {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.patient-search__results > .btn {
+  justify-self: start;
+}

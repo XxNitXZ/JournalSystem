@@ -24,6 +24,7 @@ const CALLS: ReadonlyArray<[string, ServiceName]> = [
   ['/api/messages', 'messaging'], ['/api/messages/recipients', 'messaging'], ['/api/messages/conversations', 'messaging'],
   ['/api/messages/conversations/7', 'messaging'], ['/api/messages/inbox', 'messaging'],
   ['/api/messages/inbox/42', 'messaging'], ['/api/messages/inbox/42/reply', 'messaging'],
+  ['/api/search/patients', 'search'], ['/api/search/practitioners?name=an', 'search'],
 ]
 
 test('every MediPortal API call is routed to the service that owns it', () => {
@@ -58,7 +59,8 @@ test('the proxy table uses the local ports, keeps the Host header and allows ove
     assert.equal(options.changeOrigin, false)
   }
   assert.deepEqual(DEFAULT_SERVICE_URLS,
-    { identity: 'http://localhost:8091', clinical: 'http://localhost:8092', messaging: 'http://localhost:8093' })
+    { identity: 'http://localhost:8091', clinical: 'http://localhost:8092', messaging: 'http://localhost:8093',
+      search: 'http://localhost:8094' })
   const overridden = apiProxy({ clinical: ' http://clinical.test:9 ', messaging: '  ' })
   const target = (prefix: string) => Object.entries(overridden)
     .find(([key]) => new RegExp(key).test(prefix))?.[1].target

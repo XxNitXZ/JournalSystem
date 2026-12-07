@@ -20,10 +20,8 @@ test('patient profile route, view and navigation', async (context) => {
         assert.match(html, /Loading patient profile/)
         assert.ok(html.includes(`href="/${role.toLowerCase()}"`))
         const home = renderRoute(account(role), `/${role.toLowerCase()}`)
-        assert.match(home, /Find a patient/)
-        assert.ok(home.includes('name="query"'))
-        assert.match(home, /role="search"/)
-        // The technical ID input has been replaced by the search.
+        // Home links to the patient search page (NIT-355), which links on to profiles; no technical ID input.
+        assert.match(home, /href="\/patients\/search"[^>]*>[\s\S]*?Find a patient/)
         assert.ok(!home.includes('name="patientId"'))
         assert.match(home, /Register a patient/)
       })

@@ -289,7 +289,7 @@ needs the monolith. One origin means the `SameSite=Strict` token cookie goes wit
 | `/api/auth`, `/api/journal-access`, `/api/journal-access-requests`, `/api/health` | `http://localhost:8091` |
 | `/api/patients`, `/api/practitioners`, `/api/organizations` | `http://localhost:8092` |
 | `/api/messages` | `http://localhost:8093` |
-| `/api/search` | `http://localhost:8094` (EPIC-05, not configured yet) |
+| `/api/search` | `http://localhost:8094` (Search, EPIC-05; override with `MEDIPORTAL_SEARCH_URL`) |
 | `/api/images` | `http://localhost:3000` (EPIC-04, not configured yet) |
 
 Plain Vite proxy keys match by string prefix, so `/api/journal-access` would also catch `/api/journal-access-requests`.
