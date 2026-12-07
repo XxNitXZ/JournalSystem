@@ -3,6 +3,7 @@ package com.medinexus.medicore.search.api;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 
+import org.eclipse.microprofile.jwt.JsonWebToken;
 import org.eclipse.microprofile.openapi.annotations.Operation;
 import org.eclipse.microprofile.openapi.annotations.enums.SchemaType;
 import org.eclipse.microprofile.openapi.annotations.media.Content;
@@ -11,12 +12,15 @@ import org.eclipse.microprofile.openapi.annotations.parameters.Parameter;
 import org.eclipse.microprofile.openapi.annotations.responses.APIResponse;
 import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 
+import com.medinexus.medicore.search.clinical.RegisteredPatients;
 import com.medinexus.medicore.search.patient.PatientCriteria;
 import com.medinexus.medicore.search.patient.PatientSearchRequest;
 import com.medinexus.medicore.search.patient.PatientSearchService;
 import com.medinexus.medicore.search.patient.PatientSummary;
 import com.medinexus.medicore.search.patient.Personnummer;
 import com.medinexus.medicore.search.practitioner.PractitionerPage;
+import com.medinexus.medicore.search.practitioner.PractitionerPatients;
+import com.medinexus.medicore.search.practitioner.PractitionerPatientsService;
 import com.medinexus.medicore.search.practitioner.PractitionerSearchService;
 
 import io.smallrye.mutiny.Uni;
@@ -32,6 +36,7 @@ import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
@@ -57,12 +62,62 @@ public class SearchResource {
     static final String NAME = "^[\\p{L}\\p{M}][\\p{L}\\p{M}'’ -]{0,98}[\\p{L}\\p{M}]$";
     static final int MAX_LIMIT = 50;
 
+    /** A FHIR id, or "me" for the caller's own practitioner (the fhirPractitionerId claim of the login token). */
+    static final String PRACTITIONER_ID = "^(me|[A-Za-z0-9.-]{1,64})$";
+
     private final PractitionerSearchService practitioners;
     private final PatientSearchService patients;
+    private final PractitionerPatientsService practitionerPatients;
+    private final JsonWebToken token;
 
-    public SearchResource(PractitionerSearchService practitioners, PatientSearchService patients) {
+    public SearchResource(PractitionerSearchService practitioners, PatientSearchService patients,
+                          PractitionerPatientsService practitionerPatients, JsonWebToken token) {
         this.practitioners = practitioners;
         this.patients = patients;
+        this.practitionerPatients = practitionerPatients;
+        this.token = token;
+    }
+
+    /**
+     * The FHIR Practitioner id for a path value: the value itself, or for "me" the caller's {@code fhirPractitionerId}
+     * claim (verified with the token). An account without one (staff, or a doctor not linked to a practitioner) can't
+     * use "me": 400.
+     */
+    String practitionerId(String pathValue) {
+        if (!"me".equals(pathValue)) {
+            return pathValue;
+        }
+        Object claim = token.getClaim("fhirPractitionerId");
+        String id = claim instanceof jakarta.json.JsonString json ? json.getString() : claim instanceof String s ? s : null;
+        if (id == null || !id.matches(RegisteredPatients.FHIR_ID)) {
+            throw new BadRequestException();
+        }
+        return id;
+    }
+
+    @GET
+    @Path("/practitioners/{id}/patients")
+    @Operation(summary = "A doctor's registered patients",
+            description = "The registered patients who have an Encounter with this practitioner as participant, each once, "
+                    + "sorted by family name, given name, birth date and id. {id} is a FHIR Practitioner id, or \"me\" "
+                    + "for the signed-in doctor's own practitioner. An unknown id gives an empty list.")
+    @APIResponse(responseCode = "200", description = "The patients (possibly none)")
+    @APIResponse(responseCode = "400", description = "An invalid id, or \"me\" for an account without a practitioner",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "401", description = "Not signed in, or the token is invalid or expired",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "403", description = "Signed in, but not as DOCTOR or STAFF",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "502", description = "FHIR or Clinical gave an invalid answer",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "503", description = "FHIR or Clinical is unavailable",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "504", description = "FHIR or Clinical did not answer in time",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    public Uni<PractitionerPatients> practitionerPatients(
+            @Parameter(description = "FHIR Practitioner id, or \"me\"", example = "me")
+            @PathParam("id") @Pattern(regexp = PRACTITIONER_ID) String id) {
+        return practitionerPatients.patients(practitionerId(id));
     }
 
     @GET

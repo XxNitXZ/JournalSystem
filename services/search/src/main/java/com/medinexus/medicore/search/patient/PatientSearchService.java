@@ -3,16 +3,14 @@ package com.medinexus.medicore.search.patient;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.stream.Collectors;
 
 import org.eclipse.microprofile.rest.client.inject.RestClient;
 import org.jboss.logging.Logger;
 
-import com.medinexus.medicore.search.clinical.ClinicalClient;
+import com.medinexus.medicore.search.clinical.RegisteredPatients;
 import com.medinexus.medicore.search.fhir.FhirBundle;
 import com.medinexus.medicore.search.fhir.FhirClient;
 import com.medinexus.medicore.search.fhir.UpstreamFailure;
-import com.medinexus.medicore.search.security.ServiceTokens;
 
 import io.smallrye.mutiny.Uni;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -35,18 +33,13 @@ public class PatientSearchService {
      * doesn't have diabetes, so these Conditions don't count in a condition search.
      */
     static final List<String> NOT_VALID_DIAGNOSES = List.of("entered-in-error", "refuted");
-    /** FHIR resource ids: letters, digits, '-' and '.', at most 64. Anything else from Clinical is ignored. */
-    private static final String FHIR_ID = "[A-Za-z0-9.-]{1,64}";
 
-    private final ClinicalClient clinical;
+    private final RegisteredPatients registry;
     private final FhirClient fhir;
-    private final ServiceTokens serviceTokens;
 
-    public PatientSearchService(@RestClient ClinicalClient clinical, @RestClient FhirClient fhir,
-                                ServiceTokens serviceTokens) {
-        this.clinical = clinical;
+    public PatientSearchService(RegisteredPatients registry, @RestClient FhirClient fhir) {
+        this.registry = registry;
         this.fhir = fhir;
-        this.serviceTokens = serviceTokens;
     }
 
     /**
@@ -61,10 +54,7 @@ public class PatientSearchService {
      */
     public Uni<PatientSummary.Page> search(PatientCriteria criteria, int limit, int offset) {
         String identifier = criteria.personnummer() == null ? null : Personnummer.identifierSearch(criteria.personnummer());
-        return clinical.registeredIds(serviceTokens.bearer())
-                .onFailure().transform(UpstreamFailure::from)
-                .onFailure(UpstreamFailure.class).invoke(f -> LOG.warnf("Clinical registered-ids failed: %s", f.getMessage()))
-                .map(PatientSearchService::validIds)
+        return registry.ids()
                 .chain(ids -> ids.isEmpty() || criteria.condition() == null
                         ? Uni.createFrom().item(ids)
                         : withCondition(ids, criteria.condition()))
@@ -84,7 +74,7 @@ public class PatientSearchService {
      * Conditions marked entered-in-error or refuted don't count.
      */
     Uni<List<String>> withCondition(List<String> registered, String condition) {
-        String subjects = registered.stream().map(id -> "Patient/" + id).collect(Collectors.joining(","));
+        String subjects = RegisteredPatients.asSubjects(registered);
         return conditionSubjects(condition, subjects, Set.copyOf(registered), 0, new TreeSet<>())
                 .onFailure().transform(UpstreamFailure::from)
                 .onFailure(UpstreamFailure.class).invoke(f -> LOG.warnf("FHIR condition search failed: %s", f.getMessage()));
@@ -118,21 +108,6 @@ public class PatientSearchService {
                 });
     }
 
-    /**
-     * The registered ids that are valid FHIR ids. An answer without {@code ids} is invalid (502), so a broken C5
-     * contract never looks like "no registered patients". Dropped ids are logged by count only.
-     */
-    static List<String> validIds(ClinicalClient.RegisteredIds registered) {
-        if (registered == null || registered.ids() == null) {
-            throw new UpstreamFailure(UpstreamFailure.Type.INVALID, "C5 answer without ids");
-        }
-        List<String> valid = registered.ids().stream().filter(id -> id != null && id.matches(FHIR_ID)).toList();
-        if (valid.size() < registered.ids().size()) {
-            LOG.warnf("C5 returned %d id(s) that aren't FHIR ids; ignored", registered.ids().size() - valid.size());
-        }
-        return valid;
-    }
-
     private static PatientSummary.Page toPage(FhirBundle bundle, int limit, int offset) {
         if (bundle == null || !bundle.isSearchSet()) {
             throw new UpstreamFailure(UpstreamFailure.Type.INVALID, "not a searchset Bundle");
@@ -141,19 +116,8 @@ public class PatientSearchService {
                 .filter(e -> e.search() == null || e.search().mode() == null || "match".equals(e.search().mode()))
                 .map(FhirBundle.Entry::resource)
                 .filter(r -> r != null && "Patient".equals(r.resourceType()) && r.id() != null)
-                .map(r -> new PatientSummary(r.id(), FhirBundle.displayName(r.names()), r.birthDate(), r.gender(),
-                        personnummer(r)))
+                .map(PatientSummary::of)
                 .toList();
         return new PatientSummary.Page(items, limit, offset, bundle.hasNextPage());
-    }
-
-    /** The personnummer under MediCore's system, if the Patient has exactly one valid value; otherwise null. */
-    static String personnummer(FhirBundle.Resource patient) {
-        List<String> values = patient.identifiers().stream()
-                .filter(i -> Personnummer.SYSTEM.equals(i.system()))
-                .map(i -> Personnummer.canonical(i.value()))
-                .distinct()
-                .toList();
-        return values.size() == 1 ? values.get(0) : null;
     }
 }

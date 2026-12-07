@@ -79,4 +79,20 @@ public interface FhirClient {
                                      @FormParam("_offset") int offset,
                                      @FormParam("_sort") String sort,
                                      @FormParam("_elements") String elements);
+
+    /**
+     * {@code POST /Encounter/_search} (NIT-356/357): a practitioner's Encounters ({@code participant}) with the given
+     * patients ({@code subject=Patient/a,Patient/b}), optionally within a period ({@code date=ge…}, {@code date=lt…}).
+     * {@code _include=Encounter:subject} returns the Patients in the same Bundle (search mode "include").
+     */
+    @POST
+    @Path("/Encounter/_search")
+    @Consumes(MediaType.APPLICATION_FORM_URLENCODED)
+    Uni<FhirBundle> searchEncounters(@FormParam("participant") String participant,
+                                     @FormParam("subject") String subjects,
+                                     @FormParam("date") List<String> date,
+                                     @FormParam("_include") String include,
+                                     @FormParam("_count") int count,
+                                     @FormParam("_offset") int offset,
+                                     @FormParam("_sort") String sort);
 }
