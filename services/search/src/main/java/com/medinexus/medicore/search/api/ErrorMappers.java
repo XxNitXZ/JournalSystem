@@ -5,6 +5,10 @@ import org.jboss.resteasy.reactive.server.ServerExceptionMapper;
 
 import com.medinexus.medicore.search.fhir.FhirFailure;
 
+import io.quarkus.security.AuthenticationFailedException;
+import io.quarkus.security.ForbiddenException;
+import io.quarkus.security.UnauthorizedException;
+
 import java.util.stream.StreamSupport;
 
 import jakarta.validation.ConstraintViolationException;
@@ -35,6 +39,18 @@ public class ErrorMappers {
             LOG.error("Return value failed validation");
         }
         return respond(returnValue ? 500 : 400);
+    }
+
+    /** No token, or one that failed verification (signature, expiry, issuer, claim shape). */
+    @ServerExceptionMapper({UnauthorizedException.class, AuthenticationFailedException.class})
+    public Response unauthenticated(RuntimeException e) {
+        return respond(401);
+    }
+
+    /** Signed in, but the role may not use this endpoint (PATIENT, or a service token on a user endpoint). */
+    @ServerExceptionMapper
+    public Response forbidden(ForbiddenException e) {
+        return respond(403);
     }
 
     @ServerExceptionMapper

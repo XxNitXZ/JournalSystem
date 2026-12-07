@@ -12,6 +12,7 @@ import com.medinexus.medicore.search.practitioner.PractitionerPage;
 import com.medinexus.medicore.search.practitioner.PractitionerSearchService;
 
 import io.smallrye.mutiny.Uni;
+import jakarta.annotation.security.RolesAllowed;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -26,9 +27,13 @@ import jakarta.ws.rs.core.MediaType;
 /**
  * The Search API under /api/search (routed by the Ingress in task 4). Methods return {@link Uni}, so Quarkus REST runs
  * them on the non-blocking event loop: the request waits for FHIR without holding a thread.
+ *
+ * <p>Only signed-in doctors and staff: no token gives 401, a patient's or a service token gives 403
+ * (security.MediCoreClaimsCheck, api.ErrorMappers).
  */
 @Path("/api/search")
 @Produces(MediaType.APPLICATION_JSON)
+@RolesAllowed({"DOCTOR", "STAFF"})
 @Tag(name = "Search", description = "Read-only searches in FHIR")
 public class SearchResource {
 
@@ -53,6 +58,10 @@ public class SearchResource {
                     + "name and id, so offset paging is stable.")
     @APIResponse(responseCode = "200", description = "A page of practitioners (possibly empty)")
     @APIResponse(responseCode = "400", description = "Invalid name, limit or offset",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "401", description = "Not signed in, or the token is invalid or expired",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @APIResponse(responseCode = "403", description = "Signed in, but not as DOCTOR or STAFF",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
     @APIResponse(responseCode = "502", description = "FHIR gave an invalid answer",
             content = @Content(schema = @Schema(implementation = ApiError.class)))

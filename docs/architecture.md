@@ -322,7 +322,10 @@ never reaches the shared KTH server.
 
 Implemented in the monolith first (NIT-327), in the self-contained package `com.medinexus.medicore.security.jwt`,
 which NIT-788 moved into the shared `services/common` module, so every Spring service verifies tokens the same way. Node and Quarkus
-verify the same HS256 tokens with `jose` and `smallrye-jwt`.
+verify the same HS256 tokens with `jose` and `smallrye-jwt`. Search (EPIC-05) sets smallrye-jwt's rules in code
+(`security.JwtVerification`, because the JWT Dev Service would otherwise replace the secret in dev/test) and checks
+the claim shape in `security.MediCoreClaimsCheck`. One difference: with both a cookie and a Bearer header, Search uses
+the cookie while Spring uses the header; browsers send only the cookie and services only the header.
 
 **How it works**
 
