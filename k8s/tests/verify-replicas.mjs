@@ -1,6 +1,6 @@
 // NIT-367: authentication across several Identity replicas. Opens a `kubectl port-forward` to every Ready Identity pod
 // (random local ports), logs in directly on each replica and checks that every other replica accepts that cookie, then
-// sends 30 requests through Envoy with one cookie. Needs the accounts from verify-platform.mjs.
+// sends 30 requests through Envoy with one cookie. Needs the accounts kept by verify-platform.mjs --keep.
 //
 //   node k8s/tests/verify-replicas.mjs              Identity must already run with 2 or more replicas
 //   node k8s/tests/verify-replicas.mjs --scale 3    scales Identity to 3 first and back to its old count afterwards

@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node scripts/run-tests.mjs"
+    "test": "node scripts/run-tests.mjs",
+    "test:browser": "node tests/browser/image-editor.browser.mjs"
   },
   "dependencies": {
     "lucide-react": "1.61.0",
@@ -26,6 +27,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.7",
     "globals": "^17.13.0",
+    "playwright-core": "^1.65.2",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.72.0",
     "vite": "^8.3.5"

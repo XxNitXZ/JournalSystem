@@ -24,6 +24,7 @@ const CALLS: ReadonlyArray<[string, ServiceName]> = [
   ['/api/messages', 'messaging'], ['/api/messages/recipients', 'messaging'], ['/api/messages/conversations', 'messaging'],
   ['/api/messages/conversations/7', 'messaging'], ['/api/messages/inbox', 'messaging'],
   ['/api/messages/inbox/42', 'messaging'], ['/api/messages/inbox/42/reply', 'messaging'],
+  ['/api/images', 'images'], ['/api/images/7f6c1e2a-0000-4000-8000-000000000001', 'images'],
 ]
 
 test('every MediPortal API call is routed to the service that owns it', () => {
@@ -44,7 +45,7 @@ test('prefixes match whole segments and nothing internal is forwarded', () => {
     const matching = access.filter(({ prefix }) => path === prefix || path.startsWith(`${prefix}/`))
     assert.deepEqual(matching.map((route) => route.prefix), [expected], path)
   }
-  for (const path of ['/api/patientsx', '/api/authx/login', '/api/messagesfoo', '/api/journal-accessx', '/api/unknown',
+  for (const path of ['/api/patientsx', '/api/authx/login', '/api/messagesfoo', '/api/journal-accessx', '/api/imagesx', '/api/unknown',
     '/internal/users', '/internal/patients/registered', '/actuator/health', '/v3/api-docs', '/', '/api', '/api/']) {
     assert.equal(serviceFor(path), null, path)
   }
@@ -58,7 +59,8 @@ test('the proxy table uses the local ports, keeps the Host header and allows ove
     assert.equal(options.changeOrigin, false)
   }
   assert.deepEqual(DEFAULT_SERVICE_URLS,
-    { identity: 'http://localhost:8091', clinical: 'http://localhost:8092', messaging: 'http://localhost:8093' })
+    { identity: 'http://localhost:8091', clinical: 'http://localhost:8092', messaging: 'http://localhost:8093',
+      images: 'http://localhost:3000' })
   const overridden = apiProxy({ clinical: ' http://clinical.test:9 ', messaging: '  ' })
   const target = (prefix: string) => Object.entries(overridden)
     .find(([key]) => new RegExp(key).test(prefix))?.[1].target
@@ -89,13 +91,15 @@ test('through a real Vite dev server: routing, cookies both ways, and no forward
     identity: await fakeService('identity', seen),
     clinical: await fakeService('clinical', seen),
     messaging: await fakeService('messaging', seen),
+    images: await fakeService('images', seen),
   }
   const url = (server: Server) => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const vite = await createServer({
     configFile: false, logLevel: 'silent', appType: 'custom',
     server: {
       host: '127.0.0.1', port: 0, strictPort: false, hmr: false,
-      proxy: apiProxy({ identity: url(services.identity), clinical: url(services.clinical), messaging: url(services.messaging) }),
+      proxy: apiProxy({ identity: url(services.identity), clinical: url(services.clinical), messaging: url(services.messaging),
+        images: url(services.images) }),
     },
   })
   try {
@@ -118,6 +122,15 @@ test('through a real Vite dev server: routing, cookies both ways, and no forward
       assert.deepEqual(await response.json(), { service }, path)
     }
 
+    // An image upload (multipart) reaches Images with its body and the cookie unchanged.
+    const form = new FormData()
+    form.append('patientId', 'syn-1')
+    form.append('file', new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' }), 'scan.png')
+    const upload = await fetch(`${base}/api/images`, { method: 'POST', body: form, headers: { Cookie: 'medicore_token=fresh-token' } })
+    assert.deepEqual(await upload.json(), { service: 'images' })
+    const images = await fetch(`${base}/api/images?patientId=syn-1`, { headers: { Cookie: 'medicore_token=fresh-token' } })
+    assert.deepEqual(await images.json(), { service: 'images' })
+
     // Paths that no rule matches never reach a service.
     const before = seen.length
     for (const path of ['/internal/users', '/actuator/health', '/api/patientsx']) {
@@ -132,8 +145,12 @@ test('through a real Vite dev server: routing, cookies both ways, and no forward
       'GET messaging /api/messages/inbox',
       'GET identity /api/journal-access-requests/5',
       'GET identity /api/journal-access/me',
+      'POST images /api/images',
+      'GET images /api/images?patientId=syn-1',
     ])
     assert.equal(seen[0].body, '{"email":"a@example.test"}')
+    assert.match(seen[5].body, /name="patientId"\r\n\r\nsyn-1\r\n/)
+    assert.match(seen[5].body, /name="file"; filename="scan.png"\r\nContent-Type: image\/png/)
     assert.ok(seen.slice(1).every((request) => request.cookie === 'medicore_token=fresh-token'))
   } finally {
     await vite.close()

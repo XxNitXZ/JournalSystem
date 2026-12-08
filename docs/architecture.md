@@ -28,7 +28,7 @@ all clinical data, and PostgreSQL holds only accounts, logical IDs, journal acce
 | **Identity** | Spring Boot | Accounts, roles, passwords, profile, account ↔ FHIR id links, journal access requests and decisions, login | `auth`, `journalaccess`, `config` (security parts), `persistence`*, `provisioning` (operator command) |
 | **Clinical** | Spring Boot | All FHIR reads/writes: Patient, Encounter, Condition, Observation, DocumentReference, Practitioner, Organization, Location; the patient registry | `patient`, `medicalrecord`, `practitioner`, `organization`, `location`, `fhir` |
 | **Messaging** | Spring Boot | Messages between patients and clinicians | `messaging` |
-| **Images** (new) | Node.js | Patient images and annotated copies | – |
+| **Images** (NIT-341) | Node.js 24, TypeScript, Fastify | Uploaded patient images (PNG/JPEG bytes in PostgreSQL); and their annotated copies (`original_id`, US-04.03). See [§17](#17-images-service-us-0401) | – |
 | **Search** (new) | Quarkus (reactive) | No data of its own; read-only FHIR queries | – |
 
 \* `persistence_check` is a Lab 1 technical table with no application data. It is dropped in the split (NIT-324),
@@ -151,8 +151,9 @@ callable by another service with a service token (see [§6](#6-input-for-later-e
 | **D7** | `organization`, `location` → `medicalrecord.dto.ObservationDto.*` (Concept, Identifier, …); `fhir` → `patient/medicalrecord/organization/location/practitioner` DTOs | Shared DTO types | – (all Clinical) | No action: all of these end up in Clinical |
 | **D8** | `auth.service.RegistrationService` → `patient.validation.Personnummer` | Personnummer validation | – | `Personnummer` / `PatientPersonnummer` (pure validation, no dependencies) move to `common`, so Identity and Clinical both use the same rules |
 
-**Result:** internal calls only go **Identity ↔ Clinical** (D2, D3, D5, D6) and **Messaging → Identity** (D4).
-Images and Search only depend on the JWT, plus FHIR in Search's case. There are no cycles at startup: every
+**Result:** internal calls only go **Identity ↔ Clinical** (D2, D3, D5, D6), **Messaging → Identity** (D4) and
+**Images → Clinical** (C5, [§12](#12-internal-api-clinical-endpoints-used-by-identity): does the patient exist before
+an image is stored). Search only depends on the JWT and FHIR. There are no cycles at startup: every
 internal call is made per request, and a failing call returns 502/504 (NIT-328) instead of blocking a service
 from starting.
 
@@ -174,7 +175,7 @@ else.
 | `identity` | `identity_svc` | `users`, `journal_access_requests` | `identity.flyway_schema_history` |
 | `clinical` | `clinical_svc` | `registered_patients` | `clinical.flyway_schema_history` |
 | `messaging` | `messaging_svc` | `messages` | `messaging.flyway_schema_history` |
-| `images` (EPIC-04) | `images_svc` | image rows | Node migration |
+| `images` (NIT-342) | `images_svc` | `images` | `images.schema_migrations` (the service's own runner, §17) |
 | `public` | `medinexus` (owner) | Lab 1 monolith tables, read-only after the cut-over | Lab 1 `flyway_schema_history` |
 
 Each user's `search_path` is its own schema, so the services use unqualified table names (`users`, not
@@ -186,6 +187,7 @@ Each user's `search_path` is its own schema, so the services use unqualified tab
 | File | What it does | When |
 |---|---|---|
 | `init-schemas.sql` | Creates the 3 users (passwords passed in), their schemas and their rights. Safe to run again | Once per database, before the services first start |
+| `provision-images.sql` (NIT-342) | Creates `images_svc` and the `images` schema with the same rules if they are missing; an existing `images_svc` keeps its password (replaced only with `IMAGES_DB_PASSWORD_RESET=1`). Touches nothing else; safe to run any number of times. Password from the environment (`IMAGES_DB_PASSWORD`) | Locally `provision-images.ps1`/`.sh`; in Kubernetes on Postgres' first start and in every `deploy` |
 | `V1__baseline.sql` of each service (all three now live in their services' `src/main/resources/db/migration/`; Clinical's moved there in NIT-332) | Each service's first Flyway migration: its tables exactly as after Lab 1's V1–V10, minus the cross-schema foreign keys (§3) and `persistence_check` | Moved into each service when it is created (NIT-329, NIT-332, NIT-335); run by that service's Flyway on first start |
 | `migrate-lab1-data.sql` | One-off copy of all Lab 1 rows (ids kept) into the new schemas, plus linked patients into the registry (D5). One transaction; checks row counts; refuses to run twice | Once, at the EPIC-02 cut-over: after each service has started once, with the monolith stopped |
 
@@ -236,7 +238,7 @@ operations: [`docs/kubernetes.md`](kubernetes.md). All rules use `pathType: Pref
 | 6 | `/api/practitioners` | `clinical:8080` | |
 | 7 | `/api/organizations` | `clinical:8080` | |
 | 8 | `/api/messages` | `messaging:8080` | |
-| 9 | `/api/images` | `images:3000` | EPIC-04 |
+| 9 | `/api/images` | `images:3000` | `POST /api/images` upload (NIT-341); `GET /api/images?patientId=` listing and `GET /api/images/{id}` bytes (NIT-344) |
 | 10 | `/api/search` | `search:8080` | EPIC-05 |
 | 11 | `/` | `mediportal:80` | the React app and its static files |
 
@@ -251,7 +253,7 @@ wins**, so `/` (rule 11) only gets requests that no `/api/...` rule matched.
 |---|---|
 | `/internal/**` | Service-to-service calls (D2–D6), protected by a service token (NIT-327) |
 | `/actuator/**`, `/q/health/**`, `/health` | Kubernetes probes call pods directly, not through the Ingress |
-| `/v3/api-docs`, `/swagger-ui`, `/q/openapi`, `/openapi.json` | Developer docs; read them with port-forward (below) |
+| `/v3/api-docs`, `/swagger-ui`, `/q/openapi`, `/openapi.json`, `/docs` | Developer docs; read them with port-forward (below) |
 
 No rule points at them, so they fall through to rule 11 (`/`) like any unknown path, including unknown `/api/...`
 paths. The MediPortal nginx then answers with its SPA page or a 404. No backend service is ever reached through
@@ -267,7 +269,7 @@ on, and it must match the endpoint tables in [§2](#2-endpoints).
 |---|---|---|---|
 | identity, clinical, messaging | `/v3/api-docs` | `/swagger-ui.html` | springdoc (already in Lab 1) |
 | search | `/q/openapi` | `/q/swagger-ui` | `quarkus-smallrye-openapi` |
-| images | `/openapi.json` | `/docs` | a static `openapi.yaml` served by the app (or `swagger-jsdoc`) |
+| images | `/openapi.json` | `/docs` | a static OpenAPI 3 document (`services/images/src/openapi.ts`) served by `@fastify/swagger` |
 
 Reading a spec in the cluster:
 
@@ -290,15 +292,16 @@ needs the monolith. One origin means the `SameSite=Strict` token cookie goes wit
 | `/api/patients`, `/api/practitioners`, `/api/organizations` | `http://localhost:8092` |
 | `/api/messages` | `http://localhost:8093` |
 | `/api/search` | `http://localhost:8094` (EPIC-05, not configured yet) |
-| `/api/images` | `http://localhost:3000` (EPIC-04, not configured yet) |
+| `/api/images` | `http://localhost:3000` (NIT-345) |
 
 Plain Vite proxy keys match by string prefix, so `/api/journal-access` would also catch `/api/journal-access-requests`.
 `apiProxy.ts` therefore uses regular-expression keys that match **whole segments**, like the Ingress:
 `/api/journal-access` and `/api/journal-access-requests` are separate rules, `/api/patientsx` matches nothing, and
 `/internal/**`, `/actuator/**` and every other unknown path are never forwarded. `tests/api-routing.test.ts` checks
-every path MediPortal calls and runs a real Vite dev server against three fake services (routing, cookies both ways).
-The targets can be changed without touching code with `MEDIPORTAL_IDENTITY_URL`, `MEDIPORTAL_CLINICAL_URL` and
-`MEDIPORTAL_MESSAGING_URL` (read only by `vite.config.ts`, never built into the bundle).
+every path MediPortal calls and runs a real Vite dev server against four fake services (routing, cookies both ways, a
+multipart upload). The targets can be changed without touching code with `MEDIPORTAL_IDENTITY_URL`,
+`MEDIPORTAL_CLINICAL_URL`, `MEDIPORTAL_MESSAGING_URL` and `MEDIPORTAL_IMAGES_URL` (read only by `vite.config.ts`,
+never built into the bundle).
 
 **Starting the services locally.** `infrastructure/local/start-services.ps1` starts Identity, Clinical and Messaging
 (Windows PowerShell 5.1):
@@ -467,7 +470,7 @@ Identity has no FHIR access (D2, D6). Whenever it needs a fact about a FHIR Pati
 reaches them at `CLINICAL_URL` (default `http://localhost:8080`). When Clinical is built (US-02.02), it implements
 exactly this contract and `CLINICAL_URL` becomes `http://localhost:8092` (in Kubernetes `http://clinical:8080`).
 
-**For all four endpoints:**
+**For all five endpoints:**
 - They accept only `Authorization: Bearer <service token>` (`ROLE_SERVICE`). A user token gets 403, no token 401.
 - A FHIR id must match `[A-Za-z0-9.-]{1,64}`, otherwise 400.
 - FHIR failures: not found (404/410) gives **404**; timeout or unavailable gives **503**; an invalid response gives
@@ -479,6 +482,7 @@ exactly this contract and `CLINICAL_URL` becomes `http://localhost:8092` (in Kub
 | C2 | `GET /internal/patients/{id}` | `200 {"id","givenNames":[…],"familyName","personnummerStatus","personnummer","gender","birthDate"}` | `JournalAccessService`: the record a doctor reviews, and the personnummer check on approve |
 | C3 | `POST /internal/registry/{id}` | `204` (the Patient exists in FHIR and is now in the registry; registering again changes nothing) | provisioning: link an account to an existing Patient (D5, D6) |
 | C4 | `GET /internal/practitioners/{id}` | `204` (the Practitioner exists in FHIR) | provisioning: link an account to an existing Practitioner (D6) |
+| C5 | `GET /internal/patients/{id}/exists` (NIT-341) | `204`, no body (the Patient is in the registry **and** exists in FHIR); otherwise `404` | **Images** (not Identity): before an upload is stored |
 
 **Details:**
 - **C1** searches FHIR **only among registered patients** (the same exact-personnummer search as Lab 1's matcher). It
@@ -490,6 +494,10 @@ exactly this contract and `CLINICAL_URL` becomes `http://localhost:8092` (in Kub
   502 if FHIR returns a different Patient than the one asked for. `givenNames`/`familyName` come from the official
   name (else the first name). `personnummer` is canonical when `VALID`, otherwise the first stored value.
   `gender`/`birthDate` are as in FHIR.
+- **C5** answers with a status only, never personal data. It checks the registry first (an unregistered id gives 404
+  without a FHIR call), then reads the Patient: 404/410 from FHIR, or no Patient, gives 404; a different Patient than
+  the one asked for gives 502. Any service token may call it (like C1–C4, `/internal/**` requires `ROLE_SERVICE`);
+  the Images service signs its token as `images`. Tested by `ClinicalInternalControllerTest` (10 tests).
 - **C3** reads the Patient first. 404 if it doesn't exist; otherwise it records the id in `registered_patients`
   (`registered_by` empty, because an operator did it, not an account).
 
@@ -647,3 +655,140 @@ Vite proxy only. Known limitations: the migrated DOCTOR account has no `fhir_pra
 chosen for a new Encounter until an operator links one (`FhirIdentityProvisioning`, which checks it on the KTH FHIR
 server through Clinical C4); and the manual browser checklist (`docs/manual-browser-checklist.md`) is still
 **not manually verified**.
+
+## 17. Images service (US-04.01)
+
+The first Node.js service (NIT-341, NIT-342, NIT-343, NIT-868), in `services/images`: Node.js 24 LTS, TypeScript
+(strict), Fastify 5, `jose` for JWTs, `pg` (node-postgres) for PostgreSQL, `node:test` for tests. It owns uploaded
+patient images. Details, local start and tests: [`services/images/README.md`](../services/images/README.md).
+
+**Endpoint:** `POST /api/images`, `multipart/form-data` with exactly the fields `file` and `patientId`. DOCTOR and STAFF
+only. Answers `201` with metadata only (`id`, `patientId`, `originalId`, `contentType`, `size`, `createdBy`,
+`createdAt`), never the bytes and no `Location` header. Reading: see *Listing and retrieval* below. Health:
+`/health/live` (no external dependency), `/health/ready` and `/health` (UP once the migrations have run and the
+database answers). OpenAPI: `/openapi.json`, UI at `/docs`.
+
+**Request flow** (cheapest and safest check first; nothing is stored unless every step passes):
+
+1. `onRequest` hook, before the body is read: token from `Authorization: Bearer` first, else the first non-blank
+   `medicore_token` cookie (as `CookieBearerTokenResolver`); no or invalid token **401**, a service token or PATIENT
+   **403**. A request must arrive within 120 s, so slow uploads cannot hold the upload slots.
+2. Multipart form with hard limits (one file of at most 10 MiB, one field, no other parts): too large **413**
+   `FILE_TOO_LARGE` (the stream stops at the limit), anything unexpected **400**, not multipart **415**. At most
+   `MAX_CONCURRENT_UPLOADS` (4) uploads are held in memory at once; more get **503** `UPLOADS_BUSY`.
+3. `patientId` in the FHIR id format `[A-Za-z0-9.-]{1,64}` (**400** `PATIENT_ID_REQUIRED`/`PATIENT_ID_INVALID`) and a
+   file (**400** `FILE_REQUIRED`).
+4. The bytes decide the type, not the file name or declared MIME type: a complete PNG (all chunk CRCs, IHDR rules, the
+   inflated pixel data has exactly the size the header promises) or an 8-bit baseline/extended/progressive JPEG that
+   passes three checks: its segment structure (tables, frame, scans, nothing after EOI); for sequential JPEGs, a walk
+   of every Huffman code of the compressed data (legal codes and coefficients, restart markers in order, data ending
+   exactly with the last block); and a complete decode with libjpeg-turbo (`sharp`/libvips, any warning rejects;
+   one decode at a time, 20 s timeout). Otherwise **400** `IMAGE_TYPE_UNSUPPORTED` or `IMAGE_INVALID`; more than 50
+   megapixels, or a progressive JPEG needing more than 128 MiB of coefficients, **400** `IMAGE_DIMENSIONS_TOO_LARGE`.
+   The stored bytes are always exactly the uploaded ones.
+5. Clinical C5 with a 60-second service token (`sub=images`), 3 s connect and 10 s response timeout, no retries: 204
+   continues, 404 gives **404** `PATIENT_NOT_FOUND`, no answer in time **503**, any other answer **502**.
+6. One parameterized `INSERT` with a server-generated UUID; the client's file name is never stored or used as a
+   path. Database unreachable **503**, other database errors **500**.
+
+Every error is the `ApiError` body of [§10](#10-error-format-and-timeouts) with the same fixed messages and Spring 7
+reason phrases. Logs never contain the cookie, the `Authorization` header or image bytes (pino redaction); an upload is
+logged with its id, size and type only.
+
+**Listing and retrieval (US-04.02, NIT-344).** Both answer PATIENT, DOCTOR and STAFF; who sees what is decided only
+from the signed token and the patient of the request or of the stored image (`imageAccess.ts`), the same rule as
+Clinical's `PatientAccessService`: DOCTOR and STAFF any patient, a PATIENT only the record in the `fhirPatientId` claim
+(**403** for another patient and for a PATIENT without a linked record, checked before the database is asked). Reads
+never call Clinical: a patient without images, or unknown to MediCore, simply gives an empty list (DOCTOR, STAFF).
+
+- `GET /api/images?patientId=&limit=&cursor=`: `{"images": [ImageMetadata…], "nextCursor": string|null}`, newest first
+  (`created_at DESC, id`), metadata only (the size comes from `octet_length`, the bytes are never read). `limit` 1–100,
+  default 50. Cursor (keyset) pagination: `nextCursor` is an opaque base64url value holding the last row's
+  `created_at` to the microsecond and its id; the next page is read from the index
+  `(patient_id, created_at DESC, id)` after that position, so images uploaded meanwhile never shift or repeat pages
+  and a page costs the same however many images a patient has. **400** `PATIENT_ID_REQUIRED`, `PATIENT_ID_INVALID`,
+  `LIMIT_INVALID`, `CURSOR_INVALID` (anything this service did not issue).
+- `GET /api/images/{id}`: exactly the stored bytes with their `Content-Type` and `Content-Length`. **400**
+  `IMAGE_ID_INVALID` (not a UUID, before the database), **404** `IMAGE_NOT_FOUND`, **403** as above. The bytes are read
+  with `substring` in 1 MiB chunks, each only when the client has taken the previous one, so a download holds about
+  two chunks in memory whatever the image size (`EXTERNAL` storage lets PostgreSQL fetch only the needed TOAST
+  chunks). At most `MAX_CONCURRENT_DOWNLOADS` (8) downloads run at once; up to 32 more wait at most 10 s, then
+  **503** `DOWNLOADS_BUSY`. A download that takes longer than 120 s (a client that does not read) is cut off. An
+  image that changes or disappears during a download ends it early instead of sending wrong bytes. No `HEAD`.
+- Headers: every answer `X-Content-Type-Options: nosniff`; everything under `/api/`, errors included,
+  `Cache-Control: private, no-store`; image bytes also `Content-Security-Policy: default-src 'none'; sandbox`,
+  `Cross-Origin-Resource-Policy: same-origin`, `Content-Disposition: inline` (no file name) and
+  `Referrer-Policy: no-referrer`.
+
+**MediPortal (NIT-345).** `src/features/images/`: an *Images* card on the patient profile (DOCTOR, STAFF: gallery and
+upload) and on *My Medical Record* (PATIENT: gallery only). The thumbnails are the stored images scaled by CSS
+(`object-fit: cover`) and loaded lazily (`loading="lazy"`), since no separate thumbnails are stored; a click opens the
+full image in a native `<dialog>`. *Load more images* follows `nextCursor`. The upload sends `multipart/form-data`
+with `fetch` (`apiPostForm`), checks type and size first, and shows a pending state (fetch has no upload progress);
+after a successful upload the gallery is read again from the first page. Annotated copies carry an *Annotated*
+badge; a DOCTOR can annotate an original (below).
+
+**Annotated copies (US-04.03: NIT-347, NIT-348, NIT-349).** A DOCTOR draws on an original image and saves the result
+as a **new** image; the original is never changed.
+
+- `POST /api/images/{id}/annotated` (DOCTOR only; 401, 403 for STAFF, PATIENT and service tokens, decided before the
+  body is read): `multipart/form-data` with exactly one part, `file`, a PNG within the upload limits (10 MiB, 50
+  megapixels); any other part, `patientId` included, is **400** `MULTIPART_INVALID`, because the copy always
+  belongs to the original's patient. Checks in order: id (**400** `IMAGE_ID_INVALID`), `Idempotency-Key` (**400**
+  `IDEMPOTENCY_KEY_INVALID`), multipart (**415**), the original exists (**404** `IMAGE_NOT_FOUND`) and is an original
+  (**409** `IMAGE_ALREADY_ANNOTATED`; a copy cannot be annotated again), an upload slot (**503** `UPLOADS_BUSY`,
+  shared with uploads), the form and the PNG checks of an upload (**400**/**413**; JPEG is **400**
+  `IMAGE_TYPE_UNSUPPORTED`), Clinical C5 for the original's patient (**404** `PATIENT_NOT_FOUND`, **502**/**503**),
+  and only then one atomic `INSERT INTO images (…) SELECT $new, patient_id, id, 'image/png', $bytes, $doctor FROM
+  images WHERE id = $original AND original_id IS NULL`: the patient is inherited inside the statement, so a copy can
+  never point at another patient. **201** with the copy's metadata (`originalId` = the original).
+- Duplicates: an original can have any number of copies; every deliberate save is a new one. A *retry of the same
+  submission* is made safe with `Idempotency-Key: <UUID>`: MediPortal creates one key per submission (kept while the
+  user retries, a new one after any further edit). The copy's id is derived from (doctor, original, key) with SHA-256
+  and the insert is `ON CONFLICT (id) DO NOTHING`, so a repeated submission (a lost answer, a timeout, two requests
+  at once, also after a restart) gives **200** with the stored copy and `Idempotency-Replayed: true`; the same key
+  with other bytes gives **409** `IDEMPOTENCY_KEY_REUSED`. Without the header each request creates a copy.
+- Reading and authorization are those of any image: copies appear in the patient's gallery (a PATIENT sees the copies
+  in their own linked record), are downloaded byte for byte, and there is no UPDATE or DELETE endpoint.
+- Editor (MediPortal, `src/features/images/editor/`): native HTML Canvas, no canvas framework.
+  `annotationModel.ts` keeps the annotations as vectors in **image pixels** (strokes as point lists, texts with
+  position, size and color), with bounded history (100 undo steps, 500 annotations, 5 000 points per stroke, 100 000
+  in all, texts of at most 200 characters). `annotationRenderer.ts` draws the same model on two canvases: the
+  display canvas (sized to the stage, backing store × `devicePixelRatio`, capped at 16 megapixels) and, on save, a
+  separate export canvas at the image's own resolution, which is encoded with `toBlob('image/png')` and released.
+  `ImageEditor.tsx` is a modal `<dialog>` with Pointer Events (mouse, touch and pen, pointer capture,
+  `pointercancel` discards the stroke, coalesced events for smooth lines), tools Draw and Text, six named colors, line
+  width, text size, Undo (also Ctrl/⌘+Z, not while typing in the text field), moving a text by dragging or with the
+  arrow keys, Save and Cancel. Escape and Cancel ask before discarding unsaved annotations; `beforeunload` asks before
+  the page is closed or reloaded while there are unsaved annotations or a save is running. `annotationSave.ts` guards
+  against double submissions (one save at a time) and keeps the submission (bytes and key) for a retry.
+- Large images: if the exported PNG is over 10 MiB (or the browser cannot create a canvas that large), nothing is
+  sent; the editor says so and offers an explicit **Save at W × H pixels** button with the proposed smaller size. The
+  image is never scaled down without that confirmation, and the result is checked against 10 MiB again before it is
+  sent. The original keeps its full resolution; the dimensions of a copy may therefore differ from the original's.
+- What the modal does **not** prevent: the browser's own back/forward buttons and links typed into the address bar
+  change MediPortal's route without `beforeunload` (MediPortal uses `BrowserRouter`; React Router's `useBlocker`
+  needs a data router), so the editor is closed and unsaved annotations are lost; a browser may also skip the
+  `beforeunload` prompt when the user has not interacted with the page, and mobile browsers often never show it. An
+  expired session (30 minutes) makes Save fail with a message; the annotations stay in the editor until it is closed.
+
+**JWT compatibility.** Verification follows the Java contract exactly: HS256 only, key = the UTF-8 bytes of
+`JWT_SECRET`, issuer `medicore`, `exp` required with 60 s clock skew (also for `nbf`), `typ` header absent or `JWT`,
+`exp` after `iat` (Spring's `Jwt` class refuses anything else), and `MediCoreClaimsValidator`'s claim rules (user
+token: positive `long` account id, role PATIENT/DOCTOR/STAFF, `email`; service token: role SERVICE and a service
+name). `test/javaContract.test.ts` runs both implementations on the same 45 tokens, including the clock-skew edges.
+
+**Storage (NIT-342).** Table `images.images`: `id uuid` PK, `patient_id varchar(64)` (FHIR id format check),
+`original_id uuid` nullable, referencing `images(id)` `ON DELETE RESTRICT` (set on annotated copies; NULL on
+originals), `content_type` (`image/png` or `image/jpeg`), `data bytea` (1 byte to 10 MiB, stored `EXTERNAL`: uncompressed
+TOAST, since PNG and JPEG are compressed already), `created_by bigint` (> 0, the account id from the token),
+`created_at timestamptz`. Indexes: `(patient_id, created_at DESC, id)` for a patient's images, and `original_id`.
+Migrations are SQL files (`services/images/migrations/V<n>__<name>.sql`) applied in order by the service at startup,
+with SHA-256 checksums in `images.schema_migrations` (a changed applied file stops the service, like Flyway), all in one
+transaction under a PostgreSQL advisory lock, so replicas starting together don't collide. `images_svc` can't create
+schemas, so the schema and user come from `provision-images.sql` ([§7](#7-database-schemas)).
+
+**Capacity.** The bytes live in the same PostgreSQL as everything else, so its disk is the limit: locally the Docker
+volume `medinexus-postgres-data`, in Kubernetes the claim `data-postgres-0`. See
+[`docs/kubernetes.md`](kubernetes.md#11-images-service-nit-868) for the cluster's numbers and what to do before they
+matter.

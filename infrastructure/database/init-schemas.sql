@@ -12,7 +12,8 @@
 --     < infrastructure/database/init-schemas.sql
 --
 -- Safe to run again: existing users only get their password updated, existing schemas are kept, and nothing is
--- dropped. The `images` schema for the Node.js service is added in EPIC-04.
+-- dropped. The `images` schema of the Images service (Node.js, NIT-342) is created by provision-images.sql, which
+-- can also be run on its own against an existing database.
 --
 -- k8s/postgres/init-schemas.sql is an identical copy that the cluster's Postgres runs on its first start (NIT-360;
 -- kustomize can only read files inside k8s/). Change both, and check with:

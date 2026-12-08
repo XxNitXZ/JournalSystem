@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Deploys the whole MediCore platform (PostgreSQL, Identity, Clinical, Messaging, MediPortal) into the kind cluster and
-# waits until it is healthy (NIT-366). macOS and Linux; k8s/deploy.ps1 does the same on Windows.
+# Deploys the whole MediCore platform (PostgreSQL, Identity, Clinical, Messaging, Images, MediPortal) into the kind
+# cluster and waits until it is healthy (NIT-366, NIT-868). macOS and Linux; k8s/deploy.ps1 does the same on Windows.
 #
 #   bash k8s/deploy.sh
 #
 # Idempotent: `kubectl apply -k k8s/` only changes what differs from the files. Creates k8s/secrets.env with random
-# values the first time and never overwrites it: the cluster's PostgreSQL keeps the passwords it was first started
-# with. Run k8s/cluster-up.sh first. See docs/kubernetes.md.
+# values the first time and never changes a value in it (the cluster's PostgreSQL keeps the passwords it was first
+# started with); keys added later, like IMAGES_DB_PASSWORD, are filled in. After PostgreSQL is up, the Images schema
+# and user are provisioned (idempotent, other data untouched). Run k8s/cluster-up.sh first. See docs/kubernetes.md.
 source "$(dirname "$0")/lib.sh"
 TIMEOUT="${TIMEOUT:-600}"
 assert_tools docker kind kubectl curl
@@ -18,23 +19,22 @@ for name in "${SERVICES[@]}"; do
   echo "$LOADED" | grep -qx "$name" || die "Image medicore-$name:dev is not loaded into kind. Run: bash k8s/cluster-up.sh (or redeploy.sh)"
 done
 
-# Secrets: created once, never overwritten (generate-secrets.sh refuses to overwrite as well).
-if [ -e "$K8S_DIR/secrets.env" ]; then
-  echo "==> k8s/secrets.env exists; keeping it"
-else
-  echo "==> Creating k8s/secrets.env (random values, never printed)"
-  bash "$K8S_DIR/generate-secrets.sh"
-fi
+# Secrets: existing values are kept; only missing keys get new random values (never printed).
+echo "==> k8s/secrets.env"
+bash "$K8S_DIR/generate-secrets.sh"
 
 step "Apply k8s/ (kustomize)" "Check the YAML with: kubectl kustomize k8s" kc apply -k "$K8S_DIR"
 wait_platform "$TIMEOUT"
 
-# Smoke test through the Ingress: http://localhost -> Envoy -> MediPortal and Identity.
+# Smoke test through the Ingress: http://localhost -> Envoy -> MediPortal, Identity and Images (an upload without a
+# token must be refused by Images itself with 401).
 echo "==> Smoke test http://localhost"
 portal=$(curl -s -o /dev/null -w '%{http_code}' http://localhost/) || true
 health=$(curl -s http://localhost/api/health) || true
-[ "$portal" = 200 ] && echo "$health" | grep -q UP || die "http://localhost does not answer as expected (MediPortal: $portal, /api/health: $health)."
-echo "    MediPortal: HTTP $portal, /api/health: $health"
+images=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost/api/images) || true
+[ "$portal" = 200 ] && echo "$health" | grep -q UP && [ "$images" = 401 ] \
+  || die "http://localhost does not answer as expected (MediPortal: $portal, /api/health: $health, /api/images: $images)."
+echo "    MediPortal: HTTP $portal, /api/health: $health, /api/images without a token: HTTP $images"
 
 echo
 kc -n "$NAMESPACE" get pods -o wide

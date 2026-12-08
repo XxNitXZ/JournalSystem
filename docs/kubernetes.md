@@ -28,8 +28,8 @@ scripts were run in Git Bash on Windows against the same cluster (`cluster-up.sh
 Windows (from the repository root):
 
 ```powershell
-.\k8s\cluster-up.ps1     # kind cluster + Contour + build and load the 4 images   (~3-6 min the first time)
-.\k8s\deploy.ps1         # secrets (first time) + kubectl apply -k k8s/ + wait     (~2-3 min)
+.\k8s\cluster-up.ps1     # kind cluster + Contour + build and load the 5 images   (~3-6 min the first time)
+.\k8s\deploy.ps1         # secrets + kubectl apply -k k8s/ + provision + wait      (~2-3 min)
 start http://localhost
 ```
 
@@ -49,11 +49,11 @@ local development database into it; that copies real account data, so only use i
 | Script (`.ps1` / `.sh`) | What it does | Safe to repeat |
 |---|---|---|
 | `k8s/cluster-up` | Creates the kind cluster `medicore` (or reuses it), installs or updates Contour, builds the images and loads them into the node. `-SkipBuild` / `--skip-build`: only load. | yes |
-| `k8s/deploy` | Creates `k8s/secrets.env` with random values if it does not exist (never overwrites it), runs `kubectl apply -k k8s/`, waits until PostgreSQL and all Deployments are ready and checks `http://localhost`. | yes |
+| `k8s/deploy` | Runs `generate-secrets` (creates `k8s/secrets.env`, or adds keys it lacks; never changes a value), runs `kubectl apply -k k8s/`, waits for PostgreSQL, provisions the Images schema and user (`provision-images.sql`, idempotent, §11), waits until all Deployments are ready and checks `http://localhost` (MediPortal, `/api/health`, and `POST /api/images` without a token = 401). | yes |
 | `k8s/redeploy` | After a code change: builds the given services (default: all), loads them and runs `kubectl rollout restart`; waits for the new pods. Data is kept. `-SkipBuild` / `--skip-build`. | yes |
 | `k8s/reset` | **Destructive**, asks you to type `medicore`: `-Data` / `--data` deletes the namespace `medicore` with the cluster's database; `-Cluster` / `--cluster` deletes the whole kind cluster. `-Yes` / `--yes` skips the question. | – |
-| `infrastructure/build-images` | Builds `medicore-{identity,clinical,messaging,mediportal}:dev`. | yes |
-| `k8s/generate-secrets` | Writes `k8s/secrets.env`; refuses to overwrite it. Called by `deploy` when needed. | yes |
+| `infrastructure/build-images` | Builds `medicore-{identity,clinical,messaging,mediportal,images}:dev`. | yes |
+| `k8s/generate-secrets` | Writes `k8s/secrets.env` with random values; if it exists, only adds the keys it lacks (e.g. `IMAGES_DB_PASSWORD`) and never changes an existing value. Called by every `deploy`. | yes |
 
 Every script stops at the first failing step with a message that names the step and, where useful, what to check.
 All `kubectl` calls use the context `kind-medicore`, so another cluster in your kubeconfig is never changed.
@@ -62,7 +62,7 @@ All `kubectl` calls use the context `kind-medicore`, so another cluster in your 
 
 | Task | Command |
 |---|---|
-| Code of a service changed | `.\k8s\redeploy.ps1 clinical` (several: `identity mediportal`) |
+| Code of a service changed | `.\k8s\redeploy.ps1 clinical` (several: `identity mediportal`; the Node.js service: `images`) |
 | A file in `k8s/` changed (ConfigMap, resources, Ingress, …) | `.\k8s\deploy.ps1` |
 | Stop the cluster for the day | `docker stop medicore-control-plane` (data is kept); start: `docker start medicore-control-plane`, then wait ~1 min until `kubectl -n medicore get pods` shows all `1/1` (right after the start, `rollout status` can still report the old, ready state) |
 | See what runs | `kubectl -n medicore get pods,svc,ingress` |
@@ -128,32 +128,42 @@ Use `kubectl config use-context kind-medicore` once, or add `--context kind-medi
   `JWT_SECRET`, so a request can go to any replica. Only Identity has been scaled and tested (3 replicas: a cookie
   from any replica was accepted by all three, and Envoy spread the requests evenly).
 - **Resources.** Each Java service requests 100m CPU / 384 Mi and may use up to 768 Mi (heap 75 % of it); MediPortal
-  32–64 Mi; PostgreSQL 256–512 Mi. No CPU limits (they slow the JVM's start-up).
+  32–64 Mi; Images (Node.js) 50m / 128 Mi, limit 384 Mi; PostgreSQL 256–512 Mi. No CPU limits (they slow the JVM's
+  start-up).
 
 ## 9. Secrets
 
-`k8s/secrets.env` (gitignored) holds the PostgreSQL owner password, one password per service user and the JWT key.
-kustomize turns it into the Secret `medicore-secrets`; each pod receives only its own keys. The file is created once
-by `deploy` and must not be replaced while the cluster's database exists. Never commit it; `k8s/secrets.env.example`
+`k8s/secrets.env` (gitignored) holds the PostgreSQL owner password, one password per service user (identity, clinical,
+messaging, images) and the JWT key. kustomize turns it into the Secret `medicore-secrets`; each pod receives only its
+own keys. The file is created by the first `deploy` and must not be replaced while the cluster's database exists;
+later `deploy` runs only add keys that are missing (`IMAGES_DB_PASSWORD` was added this way in NIT-342), and
+`provision-images.sql` then creates the matching database user. A changed Secret gives it a new generated name, so
+every pod that uses it restarts once (PostgreSQL too; its data stays on the claim). Never commit it; `k8s/secrets.env.example`
 is the template.
 
 ## 10. Verification tests (`k8s/tests/`)
 
-Three Node.js scripts (Node 18 or newer, no `npm install`) check the running cluster from outside, through
+Four Node.js scripts (Node 18 or newer, no `npm install`) check the running cluster from outside, through
 http://localhost. They are the checks used for NIT-363 and NIT-367 and work the same on Windows, macOS and Linux
 (verified on Windows only). Run them from the repository root after `deploy`:
 
 | Script | What it checks | Writes |
 |---|---|---|
-| `verify-platform.mjs` | Ingress routes (Contour/Envoy) and that `/internal` and `/actuator` are not exposed; MediPortal; registration, login, JWT cookie, expired/tampered/service tokens, role checks; journal access request (Identity ↔ Clinical); Clinical reading from the FHIR server; messaging. | 4 new synthetic accounts and one message thread per run |
-| `verify-data.mjs` | Logs in again with the accounts of the last `verify-platform` run and finds the message thread and the journal access request. Run it after deleting pods, restarting the node or scaling. | nothing |
+| `verify-platform.mjs` | Ingress routes (Contour/Envoy) and that `/internal` and `/actuator` are not exposed; MediPortal; registration, login, JWT cookie, expired/tampered/service tokens, role checks; journal access request (Identity ↔ Clinical); Clinical reading from the FHIR server; messaging. | 4 new synthetic accounts, one journal access request and one message thread per run; deleted at the end, also after a failure or Ctrl+C. `--keep` keeps them as the fixture of the next three scripts (and deletes the previous fixture); `--cleanup [--dry-run]` deletes the synthetic data of all earlier runs |
+| `verify-data.mjs` | Logs in again with the accounts of the last `verify-platform --keep` run and finds the message thread and the journal access request. Run it after deleting pods, restarting the node or scaling. | nothing |
+| `verify-images.mjs` | The Images service (NIT-868, NIT-310): login at Identity, uploads of PNGs and of baseline and progressive JPEGs (DOCTOR, STAFF) through Envoy and directly on the Service; listing (pages of 2) and download of every image byte for byte through Envoy with the security headers; read access for DOCTOR, STAFF and a PATIENT token linked to the run's patient, 403 for PATIENT tokens linked elsewhere or not at all, 400/404 for bad ids, cursors and limits; a check that the deployed MediPortal contains the gallery; for a FHIR test patient that is not registered and is registered only for the run (FHIR is only read; existing registrations are never used or deleted), 401/403 for missing, expired, forged, wrong-issuer and service tokens and for PATIENT, 400/404/413 for bad input (including JPEGs with damaged compressed data) with nothing stored, health and OpenAPI, no token in the logs, and the SHA-256 and length of every stored image in PostgreSQL. `--recreate-pods` also deletes the Images pod and `postgres-0` and checks the bytes again. Details in §11. | synthetic images and one temporary registry entry of its own; both deleted at the end, also after a failure or Ctrl+C (`--keep` keeps them) |
 | `verify-replicas.mjs` | Opens a `kubectl port-forward` to every Identity pod, logs in on each replica and checks that every other replica accepts the cookie; then 30 requests through Envoy. `--scale 3` scales Identity up first and back to its previous count afterwards. | nothing |
 
 ```bash
-node k8s/tests/verify-platform.mjs                 # first: creates the synthetic accounts   (~10 s)
+node k8s/tests/verify-platform.mjs --keep          # first: creates and keeps the synthetic accounts   (~10 s)
 node k8s/tests/verify-data.mjs                     # data still there, platform answers
 node k8s/tests/verify-replicas.mjs --scale 3       # authentication across 3 Identity replicas (~1 min)
+node k8s/tests/verify-images.mjs --recreate-pods   # Images: upload, listing, download, authorization, restart (~1 min)
+node k8s/tests/verify-platform.mjs --cleanup       # last: deletes the kept accounts (and any older synthetic data)
 ```
+
+`node k8s/tests/verify-platform.mjs` without `--keep` is a self-contained check that leaves nothing behind.
+`--cleanup --dry-run` only reports what `--cleanup` would delete, per run tag.
 
 Each script prints one `PASS`/`FAIL` line per check and a summary; exit code 0 = all passed, 1 = a check failed,
 2 = the test could not start (cluster not reachable, no accounts yet, …). `verify-data.mjs` takes an optional base
@@ -162,7 +172,7 @@ URL and a label for the output, e.g. `node k8s/tests/verify-data.mjs http://loca
 **Self-healing and persistence (NIT-367)**, step by step:
 
 ```bash
-node k8s/tests/verify-platform.mjs
+node k8s/tests/verify-platform.mjs --keep
 kubectl --context kind-medicore -n medicore delete pod postgres-0          # database pod
 kubectl --context kind-medicore -n medicore wait --for=condition=Ready pod/postgres-0 --timeout=180s
 node k8s/tests/verify-data.mjs http://localhost after-postgres-delete
@@ -181,6 +191,99 @@ node k8s/tests/verify-replicas.mjs --scale 3
   exist. Nothing is created on it.
 - `verify-platform` reads `JWT_SECRET` from `k8s/secrets.env` (or the file named by `MEDICORE_SECRETS_FILE`) to sign
   an expired and a service token. No script prints a token, a password or a secret.
-- The accounts of the last run, with their random password, are kept outside the repository in
+- The accounts of the last `--keep` run, with their random password, are kept outside the repository in
   `<temp folder>/medicore-k8s-tests/accounts.json` (`MEDICORE_K8S_TEST_STATE` overrides the path).
-- The test rows stay in the cluster's database until `reset -Data`.
+- Cleanup of `verify-platform` (`cleanupSynthetic` in `k8s/tests/common.mjs`) runs in one transaction in
+  `postgres-0`. An account counts as synthetic only if **all** of these hold: e-mail
+  `k8s-<six letters>-(pa|pb|doc|staff)@example.test`, given name `Synt`, no FHIR patient or practitioner link, and
+  the role the suffix stands for (PATIENT, DOCTOR, STAFF). Deleted with it: its journal access requests and the
+  messages between two synthetic accounts. Nothing at all is deleted (the transaction is rolled back with a message
+  that names only counts) if a synthetic account is still referenced by other data: a journal access request of
+  another account it reviewed, a message to or from another account, a registered patient it registered, an image it
+  uploaded (e.g. after `verify-images --keep`), or the migration ledger `migration_audit.id_map`. `k8s-` accounts
+  that fail any rule are never touched and only counted. No e-mail address or other personal data is printed.
+- Exit code 130 when a run was interrupted (after its cleanup). If a cleanup itself fails, the script says so and
+  `--cleanup` removes the data later.
+
+**Verified (2026-12-08)**: the 24 synthetic accounts left by six earlier runs (6 journal access requests, 12 messages)
+were found by `--cleanup --dry-run` and deleted by `--cleanup`; the migrated accounts, their journal access requests,
+the patient registry, the images and the migration ledger were identical before and after (row digests). Each guard
+was shown to refuse, with nothing changed, in transactions that were rolled back. A normal run (57/57) and runs that
+failed a check, crashed midway or got SIGINT each left no synthetic row behind; `--keep` replaced the previous
+fixture, and `verify-data` (6/6), `verify-replicas --scale 3` (13/13) and `verify-images` (67/67) passed with it.
+
+## 11. Images service (NIT-868)
+
+The Node.js service of US-04.01–US-04.03 (`services/images`, [architecture §17](architecture.md#17-images-service-us-0401)).
+
+| Part | Value |
+|---|---|
+| Image | `medicore-images:dev` from `infrastructure/images/Dockerfile` (context `services/images`): multi-stage, `npm ci` from the lock file, only production dependencies in the runtime stage, `node:24-alpine`, user 10001, no configuration or secrets inside |
+| Manifest | `k8s/images.yaml`: Deployment (1 replica, user 10001, read-only root file system, all capabilities dropped, no privilege escalation, seccomp `RuntimeDefault`, no Kubernetes API token) and ClusterIP Service `images:3000` |
+| Route | `/api/images` → `images:3000` (`k8s/ingress.yaml`), which also covers `POST /api/images/{id}/annotated` (NIT-348; no Ingress change); `/health*`, `/openapi.json` and `/docs` are not routed (port-forward: `kubectl -n medicore port-forward svc/images 3000:3000`) |
+| Configuration | ConfigMap `images-config`: `PGHOST=postgres`, `PGPORT=5432`, `PGDATABASE=medinexus_db`, `PGUSER=images_svc` (node-postgres' own variables, not the JDBC URL); `CLINICAL_URL` from `medicore-config`; `IMAGES_DB_PASSWORD` and `JWT_SECRET` from `medicore-secrets` |
+| Probes | startup and liveness `/health/live` (the process only), readiness `/health/ready` (migrations done and the database answers). No wait-for-postgres init container: the service starts without the database, retries its migrations every 5 s and stays not-ready meanwhile |
+| Resources | requests 50m CPU / 128 Mi, memory limit 384 Mi. At most 4 uploads of up to 10 MiB are held in memory at once (more get 503 `UPLOADS_BUSY`). One JPEG is decoded at a time; a progressive JPEG may need up to 128 MiB for its coefficients (larger ones are refused). Measured in the cluster: about 50 Mi while idle; decoding a 33.6-megapixel progressive JPEG took 408 ms and about 106 MiB more. Downloads (NIT-344) are streamed in 1 MiB chunks, at most 8 at once (`MAX_CONCURRENT_DOWNLOADS`), about 2 MiB each |
+
+**Existing cluster databases.** `10-init-schemas.sh` only runs on an empty data directory, so a cluster created before
+NIT-342 has no `images` schema. `deploy` therefore runs `provision-images.sql` in `postgres-0` after every rollout of
+PostgreSQL: it creates `images_svc` and the schema if they are missing and touches nothing else; an existing
+`images_svc` keeps its password (a deploy never changes a credential). To set it again from the secret on purpose:
+`kubectl -n medicore exec postgres-0 -c postgres -- sh -c 'IMAGES_DB_PASSWORD_RESET=1 psql -X -q -v ON_ERROR_STOP=1
+-U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /medicore-init/provision-images.sql'`. This is how the existing cluster was
+upgraded (2026-12-07): before and after, a read-only fingerprint of the database
+(every table's row count and a digest of all its rows, every role's password hash, schema owners and grants) was
+identical except for the new role, the new schema with its two tables and the role's `CONNECT` grant. No pod's data,
+no claim and no other password was changed; the secrets file kept its five values and gained `IMAGES_DB_PASSWORD`.
+
+**Storage capacity.** Images are stored as `bytea` in the cluster's PostgreSQL, so they share the claim
+`data-postgres-0` with all other data:
+
+- The claim asks for **1 Gi**, but kind's `standard` StorageClass (`rancher.io/local-path`) does **not enforce** a size:
+  the data is a directory on the node, limited only by Docker Desktop's disk (942 GB free when measured). The real
+  limit is therefore that disk, not 1 Gi. The database held about 8 MB before the first image.
+- Every annotated copy (US-04.03) is a new image of up to 10 MiB next to its original, so annotations count against
+  the same capacity.
+- At the maximum image size (10 MiB), 1 Gi would hold about 100 images; typical photos and scans (0.2–3 MB) a few
+  hundred to a few thousand. Rows of deleted images are freed for reuse by autovacuum, not returned to the disk.
+- The size of the claim cannot be raised in place: a StatefulSet's `volumeClaimTemplates` are immutable and
+  local-path does not support volume expansion. Growing it means a new claim and a dump and restore of the database,
+  which is a destructive operation and was not done. Before production use, plan the size (or move image bytes to
+  object storage, outside this task's scope).
+- Watch it with `kubectl -n medicore exec postgres-0 -- psql -U medinexus -d medinexus_db -c "SELECT
+  pg_size_pretty(pg_total_relation_size('images.images'))"`.
+
+**Verified (2026-12-07)** with `node k8s/tests/verify-images.mjs` (41/41 checks) and `--recreate-pods` (54/54).
+Uploads of PNGs and of baseline and progressive JPEGs through Envoy and on the Service; tokens from Identity accepted;
+every unauthorized or invalid request rejected with nothing stored, including JPEGs with damaged compressed data
+(one found by the entropy check, one only by the libjpeg decode inside the pod); length and SHA-256 identical in
+PostgreSQL after upload, after deleting the Images pod and `postgres-0`, and after a new upload. The script's cleanup
+was also shown to run when the run fails midway and on SIGINT, and to leave an existing registration untouched.
+`verify-platform` (55/55), `verify-data` (6/6) and `verify-replicas --scale 3` (13/13) passed on the same cluster
+afterwards. A `deploy` left the database's read-only fingerprint identical, including the password hash of
+`images_svc`. The Envoy route timeout (Contour's default) was not measured with a slow upload.
+
+**Verified (2026-12-08, NIT-310)** after `redeploy.ps1 images` and `redeploy.ps1 mediportal` (no manifest change):
+`verify-images.mjs` 67/67 and `--recreate-pods` 82/82. Listing in pages of 2 and download of every image through
+Envoy with identical SHA-256, type and length, also after deleting the Images pod and `postgres-0`; a 2.3 MB image
+read in 1 MiB chunks; the security headers arrive unchanged through Envoy; DOCTOR, STAFF and a PATIENT token linked to
+the run's patient may read, PATIENT tokens linked to another patient or to none (and the synthetic PATIENT's own
+session) get 403; reads change nothing in the database. `verify-platform` (55/55), `verify-data` (6/6) and
+`verify-replicas --scale 3` (13/13) passed afterwards. The read-only database fingerprint was unchanged except for
+the synthetic rows `verify-platform` adds on every run (accounts, a journal access request, messages).
+
+**Verified (2026-12-08, NIT-311: US-04.03 annotated copies)** after `redeploy.ps1 images mediportal` (no manifest
+change), with the fixture lifecycle of §10: `verify-platform --keep` (55/55), `verify-images.mjs` (104/104),
+the browser test `MediPortal: npm run test:browser` in the installed Chrome 158 (45/45), `verify-images.mjs
+--recreate-pods` (127/127), `verify-data` (6/6), `verify-replicas --scale 3` (13/13) and `verify-platform
+--cleanup`. Through Envoy: a DOCTOR's annotation is stored as a new image with the original's patient, `originalId`
+and the DOCTOR as creator; a repeated submission with the same `Idempotency-Key` gives 200 and the same copy, also
+after deleting the Images pod and `postgres-0`; STAFF, PATIENT, service and missing or expired tokens, a JPEG, a
+`patientId` field, a copy as the original, an unknown id, 11 MB and a non-multipart body are refused with nothing
+stored; the original's row (SHA-256, length, type, creator, time) is unchanged throughout; copies download byte for
+byte (STAFF, the linked PATIENT) and survive the pod restarts. In the browser: drawing with mouse, touch and pen, text,
+Undo and Ctrl+Z, Cancel and Escape with confirmation, `beforeunload`, one request for a double click on Save, the
+saved PNG's pixels, the badge after a reload, the explicit lower-resolution save of a ~10 MB original, and no
+annotation controls for STAFF and PATIENT. Each script deletes the annotated copies before their originals. The
+read-only database fingerprint (accounts, journal requests, messages, registry, images, migration ledger) was
+identical before and after the whole run.

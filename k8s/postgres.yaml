@@ -43,6 +43,10 @@ spec:
             - name: MESSAGING_DB_PASSWORD
               valueFrom:
                 secretKeyRef: { name: medicore-secrets, key: MESSAGING_DB_PASSWORD }
+            # Read by provision-images.sql (first start, and every deploy for an existing database; NIT-342).
+            - name: IMAGES_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: IMAGES_DB_PASSWORD }
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits: { memory: 512Mi }
@@ -78,6 +82,9 @@ spec:
             - name: init
               mountPath: /medicore-init/init-schemas.sql
               subPath: init-schemas.sql
+            - name: init
+              mountPath: /medicore-init/provision-images.sql
+              subPath: provision-images.sql
       volumes:
         - name: init
           configMap:

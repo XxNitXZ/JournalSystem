@@ -7,7 +7,7 @@ $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $ClusterName = 'medicore'
 $Context = "kind-$ClusterName"     # every kubectl call names it, so another cluster can never be changed by accident
 $Namespace = 'medicore'
-$Services = @('identity', 'clinical', 'messaging', 'mediportal')
+$Services = @('identity', 'clinical', 'messaging', 'mediportal', 'images')
 
 # Runs a native command (kind, kubectl, docker). They write progress to stderr, which Windows PowerShell 5.1 turns into
 # errors when output is redirected; here stderr is shown as text and only the exit code decides. Returns the exit code.
@@ -76,10 +76,21 @@ function Confirm-Destructive([string]$What, [string]$Word, [switch]$Yes) {
     if ($answer -cne $Word) { throw 'Not confirmed. Nothing was changed.' }
 }
 
-# Waits until Postgres and every Deployment of the platform are rolled out (pods Running and Ready).
+# Creates the Images service's schema and user (NIT-342) in a database that already has data, or only sets that
+# user's password again: provision-images.sql is idempotent and never touches other schemas, users or data. A fresh
+# Postgres has already run it from 10-init-schemas.sh. The password is read from the pod's environment.
+function Invoke-DatabaseProvisioning {
+    Invoke-Step 'Provision database (images schema)' {
+        kubectl --context $Context -n $Namespace exec postgres-0 -c postgres -- sh -c `
+            'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /medicore-init/provision-images.sql'
+    } 'See: kubectl -n medicore logs postgres-0'
+}
+
+# Waits until Postgres is rolled out, provisions it, then waits for every Deployment (pods Running and Ready).
 function Wait-Platform([int]$TimeoutSeconds = 600) {
     Invoke-Step 'PostgreSQL ready' { kubectl --context $Context -n $Namespace rollout status statefulset/postgres --timeout="${TimeoutSeconds}s" } `
         'See: kubectl -n medicore describe pod postgres-0 ; kubectl -n medicore logs postgres-0'
+    Invoke-DatabaseProvisioning
     foreach ($name in $Services) {
         Invoke-Step "$name ready" { kubectl --context $Context -n $Namespace rollout status "deployment/$name" --timeout="${TimeoutSeconds}s" } `
             "See: kubectl -n medicore describe pods -l app=$name ; kubectl -n medicore logs deploy/$name"

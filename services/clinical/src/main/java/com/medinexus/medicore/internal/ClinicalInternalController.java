@@ -30,9 +30,10 @@ import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Practitioner;
 
 /**
- * The Clinical endpoints Identity calls (docs/architecture.md §12, C1–C4), moved here unchanged from the monolith in
- * NIT-333 (same paths, parameters, answers and error codes). Only service tokens reach them ({@code /internal/**}
- * requires ROLE_SERVICE in {@code config.SecurityConfig}); the Ingress never routes them.
+ * Clinical's internal API (docs/architecture.md §12). C1–C4, the endpoints Identity calls, moved here unchanged from
+ * the monolith in NIT-333 (same paths, parameters, answers and error codes); C5 was added for the Images service in
+ * NIT-341. Only service tokens reach them ({@code /internal/**} requires ROLE_SERVICE in
+ * {@code config.SecurityConfig}); the Ingress never routes them.
  */
 @RestController
 public class ClinicalInternalController {
@@ -111,6 +112,21 @@ public class ClinicalInternalController {
         if (patient == null) return ApiError.response(HttpStatus.NOT_FOUND);
         if (!id.equals(patient.getIdElement().getIdPart())) return ApiError.response(HttpStatus.BAD_GATEWAY);
         registry.recordImport(id, null);
+        return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * C5 (NIT-341): whether a Patient is known to MediCore and exists in FHIR, for the Images service before it stores
+     * an upload. Answers with a status only (204 or 404), never with names, personnummer or clinical data. Same order
+     * as C2: a Patient outside the registry is never read from FHIR.
+     */
+    @GetMapping("/internal/patients/{id}/exists")
+    public ResponseEntity<?> patientExists(@PathVariable String id) {
+        if (!id.matches(FHIR_ID)) throw new IllegalArgumentException();
+        if (!registry.isKnown(id)) return ApiError.response(HttpStatus.NOT_FOUND);
+        Patient patient = patients.readPatient(id);
+        if (patient == null) return ApiError.response(HttpStatus.NOT_FOUND);
+        if (!id.equals(patient.getIdElement().getIdPart())) return ApiError.response(HttpStatus.BAD_GATEWAY);
         return ResponseEntity.noContent().build();
     }
 

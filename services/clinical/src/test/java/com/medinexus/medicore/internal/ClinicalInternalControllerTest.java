@@ -37,7 +37,7 @@ import com.medinexus.medicore.patient.registry.PatientRegistry;
 import com.medinexus.medicore.security.jwt.TestTokens;
 import com.medinexus.medicore.security.jwt.UserClaims;
 
-/** The Clinical internal API C1–C4 as the monolith serves it for Identity (docs/architecture.md §12, NIT-330). */
+/** The Clinical internal API: C1–C4 for Identity (NIT-330) and C5 for the Images service (NIT-341), docs/architecture.md §12. */
 @WebMvcTest(ClinicalInternalController.class)
 @Import({SecurityConfig.class, PatientMapper.class})
 class ClinicalInternalControllerTest {
@@ -151,6 +151,71 @@ class ClinicalInternalControllerTest {
         when(practitioners.readPractitioner("gone")).thenThrow(new FhirServerException("practitioner-read",
                 FhirServerException.Type.CLIENT_ERROR, 410, List.of(), null));
         mvc.perform(asService(get("/internal/practitioners/gone"))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void c5AnswersWithAStatusOnlyWhetherAKnownPatientExists() throws Exception {
+        when(registry.isKnown("fhir-1")).thenReturn(true);
+        when(patients.readPatient("fhir-1")).thenReturn(patient("fhir-1", PERSONNUMMER));
+        mvc.perform(asService(get("/internal/patients/fhir-1/exists")))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+
+        // Not in the registry: 404 without reading FHIR (the same rule as C2).
+        mvc.perform(asService(get("/internal/patients/someone-else/exists"))).andExpect(status().isNotFound())
+                .andExpect(genericError());
+        verify(patients, never()).readPatient("someone-else");
+
+        // Registered, but gone from FHIR (404 or 410) or not returned at all.
+        when(registry.isKnown("gone")).thenReturn(true);
+        when(patients.readPatient("gone")).thenThrow(new FhirServerException("patient-read",
+                FhirServerException.Type.CLIENT_ERROR, 410, List.of(), null));
+        mvc.perform(asService(get("/internal/patients/gone/exists"))).andExpect(status().isNotFound())
+                .andExpect(genericError());
+        when(registry.isKnown("empty")).thenReturn(true);
+        mvc.perform(asService(get("/internal/patients/empty/exists"))).andExpect(status().isNotFound());
+
+        // FHIR returned another Patient than asked for.
+        when(registry.isKnown("fhir-3")).thenReturn(true);
+        when(patients.readPatient("fhir-3")).thenReturn(patient("fhir-other", PERSONNUMMER));
+        mvc.perform(asService(get("/internal/patients/fhir-3/exists"))).andExpect(status().isBadGateway())
+                .andExpect(genericError());
+
+        // A malformed id is never looked up.
+        mvc.perform(asService(get("/internal/patients/bad_id/exists"))).andExpect(status().isBadRequest())
+                .andExpect(genericError());
+        verify(registry, never()).isKnown("bad_id");
+    }
+
+    @Test
+    void c5IsForServiceTokensOnly() throws Exception {
+        mvc.perform(get("/internal/patients/fhir-1/exists")).andExpect(status().isUnauthorized())
+                .andExpect(genericError());
+        for (Role role : Role.values()) {
+            mvc.perform(get("/internal/patients/fhir-1/exists").cookie(TestTokens.cookieFor(
+                    new UserClaims(7L, "user@example.test", role, null, null, "fhir-1", null))))
+                    .andExpect(status().isForbidden()).andExpect(genericError());
+        }
+        // The Images service signs its own service token (sub=images).
+        when(registry.isKnown("fhir-1")).thenReturn(true);
+        when(patients.readPatient("fhir-1")).thenReturn(patient("fhir-1", PERSONNUMMER));
+        mvc.perform(get("/internal/patients/fhir-1/exists")
+                .header("Authorization", "Bearer " + TestTokens.tokens().serviceToken("images")))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void c5FhirOutagesAre503AndInvalidAnswers502() throws Exception {
+        when(registry.isKnown("fhir-1")).thenReturn(true);
+        // First call: FHIR unavailable; second call: FHIR answered with something invalid.
+        when(patients.readPatient("fhir-1")).thenThrow(
+                new FhirServerException("patient-read", FhirServerException.Type.UNAVAILABLE, null, List.of(), null),
+                new FhirServerException("patient-read", FhirServerException.Type.INVALID_RESPONSE, null, List.of(),
+                        null));
+        mvc.perform(asService(get("/internal/patients/fhir-1/exists"))).andExpect(status().isServiceUnavailable())
+                .andExpect(genericError());
+        mvc.perform(asService(get("/internal/patients/fhir-1/exists"))).andExpect(status().isBadGateway())
+                .andExpect(genericError());
     }
 
     @Test

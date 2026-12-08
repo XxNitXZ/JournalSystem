@@ -1,0 +1,12 @@
+{
+  // Compiles src/ to dist/ for the container image (`npm run build`). Imports keep their .ts extension in the sources;
+  // rewriteRelativeImportExtensions turns them into .js in the output.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "src",
+    "outDir": "dist",
+    "sourceMap": false
+  },
+  "include": ["src"]
+}

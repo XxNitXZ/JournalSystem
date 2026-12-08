@@ -1,0 +1,94 @@
+# Images: upload, listing and retrieval of patient images (US-04.01, US-04.02, NIT-868), a Node.js service. Reached at http://images:3000 by the
+# Ingress (/api/images); asks Clinical whether a patient exists (C5, CLINICAL_URL); stores the bytes in PostgreSQL
+# (schema `images`, user images_svc). See identity.yaml for what each part of a Deployment does.
+#
+# No wait-for-postgres init container: the service starts without the database and keeps retrying its migrations;
+# until they have run, /health/ready answers DOWN and the Service sends it no traffic.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: images
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: images
+  template:
+    metadata:
+      labels:
+        app: images
+    spec:
+      # The service never calls the Kubernetes API, so the pod gets no API token.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        # The container runtime's default system-call filter.
+        seccompProfile:
+          type: RuntimeDefault
+      # Node.js exits within a second or two after SIGTERM (it finishes the requests in progress first).
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: images
+          image: medicore-images:dev
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            # PGHOST, PGPORT, PGDATABASE, PGUSER: node-postgres' connection settings (not the JDBC URL).
+            - configMapRef:
+                name: images-config
+          env:
+            - name: CLINICAL_URL
+              valueFrom:
+                configMapKeyRef: { name: medicore-config, key: CLINICAL_URL }
+            - name: IMAGES_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: IMAGES_DB_PASSWORD }
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: JWT_SECRET }
+          # Requests: what the scheduler reserves. Limit: the hard memory ceiling (above it: OOMKilled). An upload is
+          # held in memory while it is checked (at most MAX_CONCURRENT_UPLOADS x 10 MiB = 40 MiB, plus a copy in the
+          # database driver); a download holds about two 1 MiB chunks (at most MAX_CONCURRENT_DOWNLOADS = 8 at once).
+          # The limit leaves room above Node's ~60 MiB baseline and one JPEG decode. No CPU limit (it would throttle).
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 384Mi }
+          # startup: liveness waits until the process answers. readiness: no traffic until the migrations have run and
+          # the database answers. liveness: restart if the process stops answering; it never depends on the database
+          # or Clinical, so an outage there doesn't restart the pod.
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: images
+spec:
+  type: ClusterIP
+  selector:
+    app: images
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
