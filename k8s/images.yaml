@@ -1,5 +1,5 @@
 # Images: upload, listing and retrieval of patient images (US-04.01, US-04.02, NIT-868), a Node.js service. Reached at http://images:3000 by the
-# Ingress (/api/images); asks Clinical whether a patient exists (C5, CLINICAL_URL); stores the bytes in PostgreSQL
+# Ingress (/api/images); asks Clinical whether a patient exists (C6, CLINICAL_URL); stores the bytes in PostgreSQL
 # (schema `images`, user images_svc). See identity.yaml for what each part of a Deployment does.
 #
 # No wait-for-postgres init container: the service starts without the database and keeps retrying its migrations;

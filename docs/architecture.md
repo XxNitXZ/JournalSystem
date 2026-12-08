@@ -29,7 +29,7 @@ all clinical data, and PostgreSQL holds only accounts, logical IDs, journal acce
 | **Clinical** | Spring Boot | All FHIR reads/writes: Patient, Encounter, Condition, Observation, DocumentReference, Practitioner, Organization, Location; the patient registry | `patient`, `medicalrecord`, `practitioner`, `organization`, `location`, `fhir` |
 | **Messaging** | Spring Boot | Messages between patients and clinicians | `messaging` |
 | **Images** (NIT-341) | Node.js 24, TypeScript, Fastify | Uploaded patient images (PNG/JPEG bytes in PostgreSQL); and their annotated copies (`original_id`, US-04.03). See [§17](#17-images-service-us-0401) | – |
-| **Search** (new) | Quarkus (reactive) | No data of its own; read-only FHIR queries | – |
+| **Search** (EPIC-05) | Quarkus (reactive) | No data of its own; read-only FHIR queries for patients (limited to the registered ones, Clinical C5), practitioners and their encounters | – |
 
 \* `persistence_check` is a Lab 1 technical table with no application data. It is dropped in the split (NIT-324),
 because every service gets a real health check instead.
@@ -69,7 +69,6 @@ today, except `/v3/api-docs` and `/swagger-ui`.
 | GET | `/api/patients/{id}` | DOCTOR, STAFF | `PatientController` |
 | PATCH | `/api/patients/{id}` | DOCTOR, STAFF | `PatientController` |
 | GET | `/api/patients/me` | PATIENT | `PatientController` |
-| POST | `/api/patients/search` | DOCTOR, STAFF | `PatientController` (registry-restricted search, query in body) |
 | POST | `/api/patients/import/search` · `/api/patients/import` | DOCTOR, STAFF | `PatientImportController` |
 | GET, POST | `/api/patients/{id}/encounters` | DOCTOR, STAFF | `EncounterController` |
 | GET | `/api/patients/me/encounters` | PATIENT | `EncounterController` |
@@ -152,8 +151,9 @@ callable by another service with a service token (see [§6](#6-input-for-later-e
 | **D8** | `auth.service.RegistrationService` → `patient.validation.Personnummer` | Personnummer validation | – | `Personnummer` / `PatientPersonnummer` (pure validation, no dependencies) move to `common`, so Identity and Clinical both use the same rules |
 
 **Result:** internal calls only go **Identity ↔ Clinical** (D2, D3, D5, D6), **Messaging → Identity** (D4) and
-**Images → Clinical** (C5, [§12](#12-internal-api-clinical-endpoints-used-by-identity): does the patient exist before
-an image is stored). Search only depends on the JWT and FHIR. There are no cycles at startup: every
+**Images → Clinical** (C6, [§12](#12-internal-api-clinical-endpoints-used-by-identity): does the patient exist before
+an image is stored) and **Search → Clinical** (C5: the ids of the registered patients, before a patient search);
+otherwise Search depends only on the JWT and FHIR. There are no cycles at startup: every
 internal call is made per request, and a failing call returns 502/504 (NIT-328) instead of blocking a service
 from starting.
 
@@ -238,8 +238,8 @@ operations: [`docs/kubernetes.md`](kubernetes.md). All rules use `pathType: Pref
 | 6 | `/api/practitioners` | `clinical:8080` | |
 | 7 | `/api/organizations` | `clinical:8080` | |
 | 8 | `/api/messages` | `messaging:8080` | |
-| 9 | `/api/images` | `images:3000` | `POST /api/images` upload (NIT-341); `GET /api/images?patientId=` listing and `GET /api/images/{id}` bytes (NIT-344) |
-| 10 | `/api/search` | `search:8080` | EPIC-05 |
+| 9 | `/api/images` | `images:3000` | EPIC-04: `POST /api/images` upload (NIT-341); `GET /api/images?patientId=` listing and `GET /api/images/{id}` bytes (NIT-344); `POST /api/images/{id}/annotated` annotated copy (NIT-348) |
+| 10 | `/api/search` | `search:8080` | EPIC-05: `GET /practitioners?name=`, `GET /practitioners/{id}/patients`, `GET /practitioners/{id}/encounters?date=`, `POST /patients` (JSON body, so a personnummer is never in a URL or Envoy's access log) |
 | 11 | `/` | `mediportal:80` | the React app and its static files |
 
 **How matching works.** Kubernetes `Prefix` matches **whole path segments**: `/api/patients` matches
@@ -291,8 +291,8 @@ needs the monolith. One origin means the `SameSite=Strict` token cookie goes wit
 | `/api/auth`, `/api/journal-access`, `/api/journal-access-requests`, `/api/health` | `http://localhost:8091` |
 | `/api/patients`, `/api/practitioners`, `/api/organizations` | `http://localhost:8092` |
 | `/api/messages` | `http://localhost:8093` |
-| `/api/search` | `http://localhost:8094` (EPIC-05, not configured yet) |
-| `/api/images` | `http://localhost:3000` (NIT-345) |
+| `/api/search` | `http://localhost:8094` (Search, EPIC-05; override with `MEDIPORTAL_SEARCH_URL`) |
+| `/api/images` | `http://localhost:3000` (Images, EPIC-04, NIT-345; override with `MEDIPORTAL_IMAGES_URL`) |
 
 Plain Vite proxy keys match by string prefix, so `/api/journal-access` would also catch `/api/journal-access-requests`.
 `apiProxy.ts` therefore uses regular-expression keys that match **whole segments**, like the Ingress:
@@ -325,7 +325,10 @@ never reaches the shared KTH server.
 
 Implemented in the monolith first (NIT-327), in the self-contained package `com.medinexus.medicore.security.jwt`,
 which NIT-788 moved into the shared `services/common` module, so every Spring service verifies tokens the same way. Node and Quarkus
-verify the same HS256 tokens with `jose` and `smallrye-jwt`.
+verify the same HS256 tokens with `jose` and `smallrye-jwt`. Search (EPIC-05) sets smallrye-jwt's rules in code
+(`security.JwtVerification`, because the JWT Dev Service would otherwise replace the secret in dev/test) and checks
+the claim shape in `security.MediCoreClaimsCheck`. One difference: with both a cookie and a Bearer header, Search uses
+the cookie while Spring uses the header; browsers send only the cookie and services only the header.
 
 **How it works**
 
@@ -470,19 +473,28 @@ Identity has no FHIR access (D2, D6). Whenever it needs a fact about a FHIR Pati
 reaches them at `CLINICAL_URL` (default `http://localhost:8080`). When Clinical is built (US-02.02), it implements
 exactly this contract and `CLINICAL_URL` becomes `http://localhost:8092` (in Kubernetes `http://clinical:8080`).
 
-**For all five endpoints:**
+**For all six endpoints (C1–C6):**
 - They accept only `Authorization: Bearer <service token>` (`ROLE_SERVICE`). A user token gets 403, no token 401.
 - A FHIR id must match `[A-Za-z0-9.-]{1,64}`, otherwise 400.
 - FHIR failures: not found (404/410) gives **404**; timeout or unavailable gives **503**; an invalid response gives
   **502**. Every error uses the `ApiError` body.
 
-| # | Request | Response 2xx | Used by (Identity) |
+| # | Request | Response 2xx | Used by |
 |---|---|---|---|
 | C1 | `GET /internal/patients/registered?personnummer=YYYYMMDDNNNN` | `200 {"records":[{"id":"…","personnummerStatus":"VALID","personnummer":"…"}]}` | `JournalAccessMatcher`: which registered patients match the account's personnummer |
 | C2 | `GET /internal/patients/{id}` | `200 {"id","givenNames":[…],"familyName","personnummerStatus","personnummer","gender","birthDate"}` | `JournalAccessService`: the record a doctor reviews, and the personnummer check on approve |
 | C3 | `POST /internal/registry/{id}` | `204` (the Patient exists in FHIR and is now in the registry; registering again changes nothing) | provisioning: link an account to an existing Patient (D5, D6) |
 | C4 | `GET /internal/practitioners/{id}` | `204` (the Practitioner exists in FHIR) | provisioning: link an account to an existing Practitioner (D6) |
-| C5 | `GET /internal/patients/{id}/exists` (NIT-341) | `204`, no body (the Patient is in the registry **and** exists in FHIR); otherwise `404` | **Images** (not Identity): before an upload is stored |
+| C5 | `GET /internal/patients/registered-ids` | `200 {"ids":["…"]}` (sorted, possibly empty) | **Search** (NIT-353): restricts every patient search to these ids |
+| C6 | `GET /internal/patients/{id}/exists` (NIT-341) | `204`, no body (the Patient is in the registry **and** exists in FHIR); otherwise `404` | **Images**: before an upload or an annotated copy is stored |
+
+**C5 (Search, EPIC-05).** Search calls it with its own 60-second service token (`sub=search`, signed with `JWT_SECRET`
+by `security.ServiceTokens`) before every patient search, then sends the ids to FHIR as `_id` in a form-encoded
+`POST /Patient/_search` (a GET URL would grow too long with many registered patients). Ids only: no names or
+personnummer. An empty list gives an empty result without calling FHIR.
+
+**Numbering.** EPIC-04 and EPIC-05 were built in parallel and both called their new endpoint C5. At the merge the
+Search endpoint, which reached `dev` first, kept C5 and the Images endpoint became C6; both URLs are unchanged.
 
 **Details:**
 - **C1** searches FHIR **only among registered patients** (the same exact-personnummer search as Lab 1's matcher). It
@@ -494,10 +506,10 @@ exactly this contract and `CLINICAL_URL` becomes `http://localhost:8092` (in Kub
   502 if FHIR returns a different Patient than the one asked for. `givenNames`/`familyName` come from the official
   name (else the first name). `personnummer` is canonical when `VALID`, otherwise the first stored value.
   `gender`/`birthDate` are as in FHIR.
-- **C5** answers with a status only, never personal data. It checks the registry first (an unregistered id gives 404
+- **C6** answers with a status only, never personal data. It checks the registry first (an unregistered id gives 404
   without a FHIR call), then reads the Patient: 404/410 from FHIR, or no Patient, gives 404; a different Patient than
   the one asked for gives 502. Any service token may call it (like C1–C4, `/internal/**` requires `ROLE_SERVICE`);
-  the Images service signs its token as `images`. Tested by `ClinicalInternalControllerTest` (10 tests).
+  the Images service signs its token as `images`. C5 and C6 are tested in `ClinicalInternalControllerTest` together with C1–C4.
 - **C3** reads the Patient first. 404 if it doesn't exist; otherwise it records the id in `registered_patients`
   (`registered_by` empty, because an operator did it, not an account).
 
@@ -686,7 +698,7 @@ database answers). OpenAPI: `/openapi.json`, UI at `/docs`.
    one decode at a time, 20 s timeout). Otherwise **400** `IMAGE_TYPE_UNSUPPORTED` or `IMAGE_INVALID`; more than 50
    megapixels, or a progressive JPEG needing more than 128 MiB of coefficients, **400** `IMAGE_DIMENSIONS_TOO_LARGE`.
    The stored bytes are always exactly the uploaded ones.
-5. Clinical C5 with a 60-second service token (`sub=images`), 3 s connect and 10 s response timeout, no retries: 204
+5. Clinical C6 with a 60-second service token (`sub=images`), 3 s connect and 10 s response timeout, no retries: 204
    continues, 404 gives **404** `PATIENT_NOT_FOUND`, no answer in time **503**, any other answer **502**.
 6. One parameterized `INSERT` with a server-generated UUID; the client's file name is never stored or used as a
    path. Database unreachable **503**, other database errors **500**.
@@ -738,7 +750,7 @@ as a **new** image; the original is never changed.
   `IDEMPOTENCY_KEY_INVALID`), multipart (**415**), the original exists (**404** `IMAGE_NOT_FOUND`) and is an original
   (**409** `IMAGE_ALREADY_ANNOTATED`; a copy cannot be annotated again), an upload slot (**503** `UPLOADS_BUSY`,
   shared with uploads), the form and the PNG checks of an upload (**400**/**413**; JPEG is **400**
-  `IMAGE_TYPE_UNSUPPORTED`), Clinical C5 for the original's patient (**404** `PATIENT_NOT_FOUND`, **502**/**503**),
+  `IMAGE_TYPE_UNSUPPORTED`), Clinical C6 for the original's patient (**404** `PATIENT_NOT_FOUND`, **502**/**503**),
   and only then one atomic `INSERT INTO images (…) SELECT $new, patient_id, id, 'image/png', $bytes, $doctor FROM
   images WHERE id = $original AND original_id IS NULL`: the patient is inherited inside the statement, so a copy can
   never point at another patient. **201** with the copy's metadata (`originalId` = the original).

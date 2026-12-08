@@ -65,7 +65,7 @@ Order of checks: the role (before the body is read: 401, 403 for STAFF, PATIENT 
 `IMAGE_NOT_FOUND`) and is not itself a copy (409 `IMAGE_ALREADY_ANNOTATED`; only originals can be annotated), a free
 upload slot (503 `UPLOADS_BUSY`, shared with uploads), the form (400 `FILE_REQUIRED`, `MULTIPART_INVALID`; 413
 `FILE_TOO_LARGE`), the content (400 `IMAGE_TYPE_UNSUPPORTED` for anything but PNG, `IMAGE_INVALID`,
-`IMAGE_DIMENSIONS_TOO_LARGE`), Clinical's C5 check of the original's patient (404 `PATIENT_NOT_FOUND`, 502/503), and
+`IMAGE_DIMENSIONS_TOO_LARGE`), Clinical's C6 check of the original's patient (404 `PATIENT_NOT_FOUND`, 502/503), and
 only then the insert. A rejected request stores nothing.
 
 Retries and duplicates: an original may have any number of copies (each deliberate annotation is a new one). To make a
@@ -88,7 +88,7 @@ Also: `/health/live`, `/health/ready`, `/health`, `/openapi.json` and Swagger UI
 | `@RestController` | [`src/images/imageRoutes.ts`](src/images/imageRoutes.ts) |
 | Spring Security filter + `@PreAuthorize` | [`src/auth/authenticate.ts`](src/auth/authenticate.ts) (an `onRequest` hook), [`src/auth/tokens.ts`](src/auth/tokens.ts) |
 | `@ExceptionHandler`, `ApiError` | the error handler in `app.ts`, [`src/errors.ts`](src/errors.ts) |
-| `RestClient` + `ServiceClients` | [`src/clinical/clinicalClient.ts`](src/clinical/clinicalClient.ts) (Clinical C5) |
+| `RestClient` + `ServiceClients` | [`src/clinical/clinicalClient.ts`](src/clinical/clinicalClient.ts) (Clinical C6) |
 | Spring Data repository, HikariCP | [`src/images/imageRepository.ts`](src/images/imageRepository.ts), [`src/db/pool.ts`](src/db/pool.ts) |
 | Flyway | [`src/db/migrate.ts`](src/db/migrate.ts) + [`migrations/`](migrations/) |
 | Actuator health groups | [`src/health/healthRoutes.ts`](src/health/healthRoutes.ts) |
@@ -107,7 +107,7 @@ promise that is neither awaited nor handled.
 | `JWT_SECRET` | – (required, ≥ 32 bytes) | The same value as every other service |
 | `IMAGES_DB_PASSWORD` | – (required) | Password of `images_svc` |
 | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` | `localhost`, `5432`, `medinexus_db`, `images_svc` | node-postgres' standard variables (no JDBC URL) |
-| `CLINICAL_URL` | `http://localhost:8092` | Clinical, for C5 |
+| `CLINICAL_URL` | `http://localhost:8092` | Clinical, for C6 |
 | `PORT`, `HOST` | `3000`, `0.0.0.0` | |
 | `LOG_LEVEL` | `info` | |
 | `CLINICAL_CONNECT_TIMEOUT_MS`, `CLINICAL_RESPONSE_TIMEOUT_MS` | `3000`, `10000` | as `ServiceClients` |
@@ -129,7 +129,7 @@ npm run dev                                              # node --watch src/serv
 ```
 
 On start the service listens at once, then applies its migrations; until they have run `/health/ready` answers 503.
-Clinical must run on `CLINICAL_URL` for uploads (C5); reading needs only the database. MediPortal's Vite proxy forwards
+Clinical must run on `CLINICAL_URL` for uploads (C6); reading needs only the database. MediPortal's Vite proxy forwards
 `/api/images` to `http://localhost:3000` (`MEDIPORTAL_IMAGES_URL` to change it).
 
 ## Build, test, lint
@@ -146,7 +146,7 @@ Test files: `auth` (who may upload), `upload` (accepted and rejected uploads, no
 stored on failure),
 `retrieval` (who may list and read which images, pagination with equal timestamps, the cursor, the bytes and their
 headers, chunked streaming, the download limits),
-`imageFormat` (the PNG/JPEG checks, damaged compressed JPEG data, the decoder and its limits), `clinicalClient` (C5
+`imageFormat` (the PNG/JPEG checks, damaged compressed JPEG data, the decoder and its limits), `clinicalClient` (C6
 over real HTTP against a fake Clinical: answers, timeouts, the service token), `jwt` (the Java contract), `health`
 (probes, OpenAPI, log redaction), and two that need something outside Node and are **skipped** unless it is
 configured:

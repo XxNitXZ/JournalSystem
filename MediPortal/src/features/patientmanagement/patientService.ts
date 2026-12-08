@@ -29,11 +29,3 @@ export function updatePatient(id: string, request: UpdatePatientRequest, version
 export function getOwnPatientRecord(options?: ApiRequestOptions): Promise<PatientProfileDto> {
   return apiGet<PatientProfileDto>('/api/patients/me', options)
 }
-
-/**
- * Searches the patients known to MediCore by name or exact personnummer. The query is sent in the request body,
- * never in the URL, so that personnummer do not end up in URLs or browser history.
- */
-export function searchPatients(query: string, options?: ApiRequestOptions): Promise<PatientDto[]> {
-  return apiPost<PatientDto[]>('/api/patients/search', { query }, options)
-}

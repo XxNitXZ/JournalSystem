@@ -4,7 +4,7 @@
 // - 3 s to connect, 10 s for the answer (docs/architecture.md §10). No retries: the caller decides.
 // - Unreachable or too slow -> 503; any other answer than the expected ones -> 502; 404 is a normal result.
 //
-// C5: GET /internal/patients/{id}/exists -> 204 (registered in MediCore and present in FHIR) or 404.
+// C6: GET /internal/patients/{id}/exists -> 204 (registered in MediCore and present in FHIR) or 404.
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { IncomingMessage } from 'node:http'
@@ -42,7 +42,7 @@ export class ClinicalClient implements PatientDirectory {
     throw new HttpError(502)
   }
 
-  /** One GET; the body is read and discarded (C5 answers carry none that matters). */
+  /** One GET; the body is read and discarded (C6 answers carry none that matters). */
   private get(path: string, token: string): Promise<Outcome> {
     const { baseUrl, connectTimeoutMs, responseTimeoutMs } = this.options
     const url = new URL(path, baseUrl + '/')

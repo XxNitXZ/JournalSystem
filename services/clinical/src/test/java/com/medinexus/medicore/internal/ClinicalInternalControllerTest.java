@@ -37,7 +37,7 @@ import com.medinexus.medicore.patient.registry.PatientRegistry;
 import com.medinexus.medicore.security.jwt.TestTokens;
 import com.medinexus.medicore.security.jwt.UserClaims;
 
-/** The Clinical internal API: C1–C4 for Identity (NIT-330) and C5 for the Images service (NIT-341), docs/architecture.md §12. */
+/** The Clinical internal API: C1–C4 for Identity (NIT-330), C5 for Search (NIT-353) and C6 for the Images service (NIT-341), docs/architecture.md §12. */
 @WebMvcTest(ClinicalInternalController.class)
 @Import({SecurityConfig.class, PatientMapper.class})
 class ClinicalInternalControllerTest {
@@ -66,6 +66,27 @@ class ClinicalInternalControllerTest {
         patient.setGender(AdministrativeGender.MALE);
         patient.getBirthDateElement().setValueAsString("1820-03-15");
         return patient;
+    }
+
+    @Test
+    void c5ListsTheKnownIdsForServices() throws Exception {
+        when(registry.knownIds()).thenReturn(List.of("fhir-1", "fhir-2"));
+
+        mvc.perform(asService(get("/internal/patients/registered-ids")))
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"ids\":[\"fhir-1\",\"fhir-2\"]}", JsonCompareMode.STRICT));
+        verifyNoInteractions(patients, practitioners);
+    }
+
+    @Test
+    void c5IsForServicesOnly() throws Exception {
+        mvc.perform(get("/internal/patients/registered-ids")).andExpect(status().isUnauthorized());
+        for (Role role : Role.values()) {
+            mvc.perform(get("/internal/patients/registered-ids").cookie(TestTokens.cookieFor(
+                    new UserClaims(42L, "user@example.test", role, null, null, null, null))))
+                    .andExpect(status().isForbidden()).andExpect(genericError());
+        }
+        verifyNoInteractions(registry);
     }
 
     @Test
@@ -154,7 +175,7 @@ class ClinicalInternalControllerTest {
     }
 
     @Test
-    void c5AnswersWithAStatusOnlyWhetherAKnownPatientExists() throws Exception {
+    void c6AnswersWithAStatusOnlyWhetherAKnownPatientExists() throws Exception {
         when(registry.isKnown("fhir-1")).thenReturn(true);
         when(patients.readPatient("fhir-1")).thenReturn(patient("fhir-1", PERSONNUMMER));
         mvc.perform(asService(get("/internal/patients/fhir-1/exists")))
@@ -188,7 +209,7 @@ class ClinicalInternalControllerTest {
     }
 
     @Test
-    void c5IsForServiceTokensOnly() throws Exception {
+    void c6IsForServiceTokensOnly() throws Exception {
         mvc.perform(get("/internal/patients/fhir-1/exists")).andExpect(status().isUnauthorized())
                 .andExpect(genericError());
         for (Role role : Role.values()) {
@@ -205,7 +226,7 @@ class ClinicalInternalControllerTest {
     }
 
     @Test
-    void c5FhirOutagesAre503AndInvalidAnswers502() throws Exception {
+    void c6FhirOutagesAre503AndInvalidAnswers502() throws Exception {
         when(registry.isKnown("fhir-1")).thenReturn(true);
         // First call: FHIR unavailable; second call: FHIR answered with something invalid.
         when(patients.readPatient("fhir-1")).thenThrow(

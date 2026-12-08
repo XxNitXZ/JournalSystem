@@ -107,7 +107,8 @@ async function runChecks() {
   r = await anon.call('GET', '/api/health')
   check('/api/health -> Identity UP', r.status === 200 && r.json?.status === 'UP')
   for (const [path, svc] of [['/api/auth/me', 'identity'], ['/api/journal-access/me', 'identity'], ['/api/patients/me', 'clinical'],
-    ['/api/practitioners', 'clinical'], ['/api/organizations', 'clinical'], ['/api/messages/inbox', 'messaging']]) {
+    ['/api/practitioners', 'clinical'], ['/api/organizations', 'clinical'], ['/api/messages/inbox', 'messaging'],
+    ['/api/search/practitioners?name=an', 'search']]) {
     r = await anon.call('GET', path)
     check(`${path} routed to ${svc} (JSON 401 without login)`, r.status === 401 && r.type.includes('json'), `status=${r.status}`)
   }
@@ -145,7 +146,7 @@ async function runChecks() {
   try { const p = decode(jwtPayload); claimsOk = decode(jwtHeader).alg === 'HS256' && p.iss === 'medicore' && p.typ === 'user' && p.role === 'DOCTOR' } catch { /* no token */ }
   check('JWT is HS256, iss=medicore, typ=user, role=DOCTOR', claimsOk)
 
-  heading('3. Authorization (JWT validated in all three services)')
+  heading('3. Authorization (JWT validated in Identity, Clinical, Messaging and Search; Images: verify-images.mjs)')
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
   const sign = (claims) => { const h = b64({ alg: 'HS256', typ: 'JWT' }), p = b64(claims)
     return `${h}.${p}.${createHmac('sha256', Buffer.from(JWT_SECRET, 'utf8')).update(`${h}.${p}`).digest('base64url')}` }
@@ -156,7 +157,7 @@ async function runChecks() {
   tampered.token = (c.doctor.token ?? 'x.y.zzz').slice(0, -3) + ((c.doctor.token ?? '').endsWith('AAA') ? 'BBB' : 'AAA')
   const service = client(BASE)
   service.token = sign({ iss: 'medicore', sub: 'identity', typ: 'service', role: 'SERVICE', iat: now, exp: now + 60 })
-  for (const path of ['/api/auth/me', '/api/practitioners', '/api/messages/inbox']) {
+  for (const path of ['/api/auth/me', '/api/practitioners', '/api/messages/inbox', '/api/search/practitioners?name=an']) {
     check(`expired token on ${path} -> 401`, (await expired.call('GET', path)).status === 401)
     check(`tampered token on ${path} -> 401`, (await tampered.call('GET', path)).status === 401)
   }
@@ -165,6 +166,7 @@ async function runChecks() {
   check('PATIENT cannot list organizations -> 403', (await c.patient.call('GET', '/api/organizations')).status === 403)
   check('PATIENT has no clinician inbox -> 403', (await c.patient.call('GET', '/api/messages/inbox')).status === 403)
   check('DOCTOR has no own patient record -> 403', (await c.doctor.call('GET', '/api/patients/me')).status === 403)
+  check('PATIENT cannot use Search -> 403', (await c.patient.call('GET', '/api/search/practitioners?name=an')).status === 403)
 
   heading('4. Journal access (Identity <-> Clinical, internal service calls)')
   r = await c.patient.call('GET', '/api/journal-access/me')
@@ -175,8 +177,11 @@ async function runChecks() {
   check('PATIENT without linked record -> 403/404 from Clinical', [403, 404].includes(r.status), `status=${r.status} ${r.json?.code ?? ''}`)
   r = await c.doctor.call('GET', '/api/journal-access-requests')
   check('DOCTOR can list journal access requests -> 200', r.status === 200)
+  r = await c.staff.call('POST', '/api/search/patients', { name: acc.patient.family })
+  check('STAFF patient search via Search (registry only) -> 200', r.status === 200 && Array.isArray(r.json?.items),
+    `status=${r.status} count=${r.json?.items?.length ?? '?'}`)
   r = await c.staff.call('POST', '/api/patients/search', { query: acc.patient.family })
-  check('STAFF patient search (registry only) -> 200', r.status === 200, `count=${Array.isArray(r.json) ? r.json.length : '?'}`)
+  check('old Clinical patient search is gone -> 403 (no rule: denied)', r.status === 403, `status=${r.status}`)
 
   heading('5. Clinical + external KTH HAPI FHIR (read-only)')
   r = await c.doctor.call('GET', '/api/organizations')
@@ -189,6 +194,12 @@ async function runChecks() {
   check('lookup of a non-existing FHIR patient ID -> 200, 0 hits (FHIR answered 404)', r.status === 200 && r.json?.patients?.length === 0, `status=${r.status}`)
   r = await c.doctor.call('GET', `/api/patients/syn-k8s-${tag}-missing`)
   check('unknown patient id -> 404', r.status === 404, `status=${r.status}`)
+
+  r = await c.doctor.call('GET', '/api/search/practitioners?name=an&limit=2')
+  check('DOCTOR searches practitioners via Search (Quarkus -> FHIR)', r.status === 200 && Array.isArray(r.json?.items)
+    && r.json.items.length <= 2 && r.json.limit === 2, `status=${r.status}`)
+  r = await c.staff.call('GET', '/api/search/practitioners?name=a')
+  check('Search rejects a too short name -> 400', r.status === 400, `status=${r.status}`)
 
   heading('6. Messaging (Messaging -> Identity for recipients)')
   r = await c.patient.call('GET', '/api/messages/recipients')

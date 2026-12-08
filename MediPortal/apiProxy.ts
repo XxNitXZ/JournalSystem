@@ -10,7 +10,7 @@ import type { ProxyOptions } from 'vite'
  * such as `/internal/**` (service-to-service only) and `/actuator/**`, are never forwarded.
  */
 
-export type ServiceName = 'identity' | 'clinical' | 'messaging' | 'images'
+export type ServiceName = 'identity' | 'clinical' | 'messaging' | 'images' | 'search'
 
 /** Local development ports of the services (docs/architecture.md §8). */
 export const DEFAULT_SERVICE_URLS: Readonly<Record<ServiceName, string>> = {
@@ -18,6 +18,7 @@ export const DEFAULT_SERVICE_URLS: Readonly<Record<ServiceName, string>> = {
   clinical: 'http://localhost:8092',
   messaging: 'http://localhost:8093',
   images: 'http://localhost:3000',
+  search: 'http://localhost:8094',
 }
 
 export const API_ROUTES: ReadonlyArray<{ readonly prefix: string; readonly service: ServiceName }> = [
@@ -30,6 +31,7 @@ export const API_ROUTES: ReadonlyArray<{ readonly prefix: string; readonly servi
   { prefix: '/api/organizations', service: 'clinical' },
   { prefix: '/api/messages', service: 'messaging' },
   { prefix: '/api/images', service: 'images' },
+  { prefix: '/api/search', service: 'search' },
 ]
 
 /** The Vite proxy key for a prefix: a regular expression (Vite treats keys starting with ^ as one) for whole segments. */

@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Creates the local kind cluster `medicore` with the Ingress controller (Contour) and loads the five MediCore images
+    Creates the local kind cluster `medicore` with the Ingress controller (Contour) and loads the six MediCore images
     (NIT-365, NIT-366). k8s/cluster-up.sh does the same on macOS and Linux.
 
 .DESCRIPTION

@@ -45,7 +45,7 @@ test('API client: relative same-origin requests, cookies, no CSRF round trip (NI
 
     await context.test('caller headers never replace Accept or Content-Type', async () => {
       const calls = record(() => Response.json({}))
-      await apiPost('/api/patients/search', { query: 'x' }, { headers: { 'Content-Type': 'text/plain', Accept: '*/*' } })
+      await apiPost('/api/search/patients', { name: 'xx' }, { headers: { 'Content-Type': 'text/plain', Accept: '*/*' } })
       assert.deepEqual(calls[0].init.headers, { Accept: 'application/json', 'Content-Type': 'application/json' })
     })
 

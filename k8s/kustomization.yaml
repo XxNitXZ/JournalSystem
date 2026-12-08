@@ -23,6 +23,7 @@ resources:
   - clinical.yaml
   - messaging.yaml
   - images.yaml
+  - search.yaml
   - mediportal.yaml
   - ingress.yaml
 

@@ -1,8 +1,8 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Deploys the whole MediCore platform (PostgreSQL, Identity, Clinical, Messaging, Images, MediPortal) into the kind
-    cluster and waits until it is healthy (NIT-366, NIT-868). k8s/deploy.sh does the same on macOS and Linux.
+    Deploys the whole MediCore platform (PostgreSQL, Identity, Clinical, Messaging, Search, Images, MediPortal) into the
+    kind cluster and waits until it is healthy (NIT-366, NIT-868). k8s/deploy.sh does the same on macOS and Linux.
 
 .DESCRIPTION
     Idempotent: `kubectl apply -k k8s/` only changes what differs from the files. Creates k8s/secrets.env with random
@@ -33,18 +33,21 @@ Invoke-Step 'Apply k8s/ (kustomize)' { kubectl --context $Context apply -k $K8sD
     'Check the YAML with: kubectl kustomize k8s'
 Wait-Platform $TimeoutSeconds
 
-# Smoke test through the Ingress: http://localhost -> Envoy -> MediPortal, Identity and Images (an upload without a
-# token must be refused by Images itself with 401).
+# Smoke test through the Ingress: http://localhost -> Envoy -> MediPortal, Identity, Images and Search (an upload and
+# a search without a token must be refused by Images and Search themselves with 401).
 Write-Host '==> Smoke test http://localhost'
 $portal = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 'http://localhost/'
 $health = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 'http://localhost/api/health'
 $images = 0
 try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 -Method Post 'http://localhost/api/images' | Out-Null }
 catch { if ($_.Exception.Response) { $images = [int]$_.Exception.Response.StatusCode } }
-if ($portal.StatusCode -ne 200 -or $health.StatusCode -ne 200 -or $images -ne 401) {
-    throw "http://localhost does not answer as expected (/api/images without a token: HTTP $images)."
+$search = 0
+try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 'http://localhost/api/search/practitioners?name=an' | Out-Null }
+catch { if ($_.Exception.Response) { $search = [int]$_.Exception.Response.StatusCode } }
+if ($portal.StatusCode -ne 200 -or $health.StatusCode -ne 200 -or $images -ne 401 -or $search -ne 401) {
+    throw "http://localhost does not answer as expected (without a token /api/images: HTTP $images, /api/search: HTTP $search)."
 }
-Write-Host "    MediPortal: HTTP $($portal.StatusCode), /api/health: $($health.Content), /api/images without a token: HTTP $images"
+Write-Host "    MediPortal: HTTP $($portal.StatusCode), /api/health: $($health.Content), without a token /api/images: HTTP $images, /api/search: HTTP $search"
 
 Write-Host ''
 Invoke-Native { kubectl --context $Context -n $Namespace get pods -o wide } | Out-Null

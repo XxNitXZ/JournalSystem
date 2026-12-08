@@ -98,7 +98,7 @@ describe('a DOCTOR annotates an original image', () => {
     const copy = t.images.stored.at(-1)
     assert.ok(copy?.data.equals(file), 'the PNG is stored byte for byte')
     assert.equal(t.images.stored.length, SEEDED + 1)
-    assert.equal(t.patients.calls, 1, 'Clinical C5 checked the original\'s patient')
+    assert.equal(t.patients.calls, 1, 'Clinical C6 checked the original\'s patient')
     assertOriginalsUnchanged()
   })
 

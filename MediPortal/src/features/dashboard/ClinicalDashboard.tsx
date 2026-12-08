@@ -1,12 +1,9 @@
-import { ClipboardCheck, Download, Inbox, FolderSearch, Stethoscope, UserPlus, Users, type LucideIcon } from 'lucide-react'
+import { CalendarDays, ClipboardCheck, Download, FolderSearch, Inbox, Stethoscope, type LucideIcon, UserPlus, Users } from 'lucide-react'
 import ActionCard from '../../components/ui/ActionCard.tsx'
-import Alert from '../../components/ui/Alert.tsx'
-import Card from '../../components/ui/Card.tsx'
 import CountBadge from '../../components/ui/CountBadge.tsx'
 import PageHeader from '../../components/ui/PageHeader.tsx'
 import { useAuth } from '../auth/AuthContext.ts'
 import { personalGreeting } from '../auth/greeting.ts'
-import PatientSearch from '../patientmanagement/PatientSearch.tsx'
 import { usePendingJournalAccessCount } from '../journalaccess/usePendingJournalAccessCount.ts'
 
 interface ClinicalDashboardProps {
@@ -54,14 +51,11 @@ function ClinicalDashboard({ role }: ClinicalDashboardProps) {
             description="Review patients asking for access to their medical record."
             badge={<CountBadge count={pendingRequests} label={pendingLabel} />} />
         )}
-        <Card title="Find a patient" titleId={`${role}-find-patient`} icon={FolderSearch} className="card--wide">
-          <PatientSearch />
-        </Card>
+        <ActionCard to="/patients/search" title="Find a patient" icon={FolderSearch}
+          description="Search registered patients by name, personnummer or condition, and narrow by gender and birth date." />
+        <ActionCard to="/doctors/day" title="Doctor's day" icon={CalendarDays}
+          description="A doctor's encounters on a chosen day, and their patients." />
       </div>
-
-      <Alert tone="info">
-        Further clinical functionality, such as medical records, will be available in a future release.
-      </Alert>
     </section>
   )
 }

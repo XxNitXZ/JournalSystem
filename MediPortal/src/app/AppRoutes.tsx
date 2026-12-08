@@ -10,6 +10,8 @@ import LoginForm from '../features/auth/LoginForm.tsx'
 import PatientPage from '../features/patient/PatientPage.tsx'
 import DoctorPage from '../features/doctor/DoctorPage.tsx'
 import StaffPage from '../features/staff/StaffPage.tsx'
+import DoctorDayPage from '../features/doctorday/DoctorDayPage.tsx'
+import PatientSearchPage from '../features/patientsearch/PatientSearchPage.tsx'
 import ProtectedRoute from '../features/auth/ProtectedRoute.tsx'
 import PatientProfilePage from '../features/patientmanagement/PatientProfilePage.tsx'
 import PatientRegistrationForm from '../features/patientmanagement/PatientRegistrationForm.tsx'
@@ -47,6 +49,8 @@ function AppRoutes() {
         <Route element={<ProtectedRoute roles={['DOCTOR', 'STAFF']} />}>
           <Route path="patients/new" element={<PatientRegistrationForm />} />
           <Route path="patients/import" element={<ImportPatientPage />} />
+          <Route path="patients/search" element={<PatientSearchPage />} />
+          <Route path="doctors/day" element={<DoctorDayPage />} />
           <Route path="patients/:id" element={<PatientProfilePage />} />
         </Route>
         <Route path="*" element={<NotFoundPage />} />

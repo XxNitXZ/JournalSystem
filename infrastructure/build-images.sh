@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 TAG=dev
-ALL=(identity clinical messaging mediportal images)
+ALL=(identity clinical messaging search images mediportal)
 SELECTED=("$@")
 [ ${#SELECTED[@]} -eq 0 ] && SELECTED=("${ALL[@]}")
 
@@ -20,6 +20,10 @@ for name in "${SELECTED[@]}"; do
     identity|clinical|messaging)
       echo "==> medicore-$name:$TAG"
       docker build -f infrastructure/spring-service/Dockerfile --build-arg SERVICE="$name" -t "medicore-$name:$TAG" .
+      ;;
+    search)
+      echo "==> medicore-search:$TAG"
+      docker build -f infrastructure/search/Dockerfile -t "medicore-search:$TAG" .
       ;;
     mediportal)
       echo "==> medicore-mediportal:$TAG"

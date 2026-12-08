@@ -749,7 +749,8 @@ added or removed by anyone. MediCore therefore keeps a local **registry**:
   (`users.fhir_patient_id`) also count as known, so existing identity links
   keep working without a registry entry.
 
-`POST /api/patients/search` (`{"query": "..."}`, DOCTOR and STAFF, CSRF; URL
+`POST /api/patients/search` (Lab 1 monolith only; in Lab 2 the Search service's `POST /api/search/patients`
+replaces it, EPIC-05) (`{"query": "..."}`, DOCTOR and STAFF, CSRF; URL
 rule plus the current database role) searches **only** these Patients:
 
 | Query | FHIR search |

@@ -15,7 +15,7 @@
 //
 // Data and isolation:
 // - Uploads synthetic images only: generated PNGs and two small synthetic JPEGs (services/images/test/fixtures).
-// - The upload needs a patient that Clinical knows (registry) and that exists in FHIR (C5). The KTH HAPI FHIR server
+// - The upload needs a patient that Clinical knows (registry) and that exists in FHIR (C6). The KTH HAPI FHIR server
 //   is only READ: one `GET Patient?_count=50&_elements=id` (ids only, never printed). The run picks a test patient
 //   that is NOT in the cluster's registry and not linked to an account, and registers it itself, directly in
 //   PostgreSQL, for this run only (images-fixture.mjs). Existing registrations are never used, changed or deleted, so

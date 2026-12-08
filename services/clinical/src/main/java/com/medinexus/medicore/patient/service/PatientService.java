@@ -1,8 +1,6 @@
 package com.medinexus.medicore.patient.service;
 
-import java.util.Comparator;
 import java.util.List;
-import java.util.Optional;
 
 import org.hl7.fhir.r4.model.Patient;
 import org.slf4j.Logger;
@@ -22,13 +20,10 @@ import com.medinexus.medicore.fhir.client.DuplicatePatientException;
 import com.medinexus.medicore.fhir.client.FhirPatientClient;
 import com.medinexus.medicore.fhir.client.FhirServerException;
 import com.medinexus.medicore.fhir.mapper.PatientMapper;
-import com.medinexus.medicore.fhir.client.TooManyPatientsException;
 import com.medinexus.medicore.patient.dto.CreatePatientRequest;
 import com.medinexus.medicore.patient.dto.PatientDto;
-import com.medinexus.medicore.patient.dto.PatientDto.PatientName;
 import com.medinexus.medicore.patient.dto.PatientProfileDto;
 import com.medinexus.medicore.patient.dto.UpdatePatientRequest;
-import com.medinexus.medicore.patient.dto.PatientSearchCriteria;
 import com.medinexus.medicore.identityapi.IdentityClient;
 import com.medinexus.medicore.patient.registry.PatientRegistry;
 
@@ -116,40 +111,6 @@ public class PatientService {
             log.warn("Contact details of a linked account unavailable: cause={}", unavailable.getClass().getSimpleName());
             return PatientProfileDto.Contact.NONE;
         }
-    }
-
-    /**
-     * Searches the Patients known to MediCore by name or exact personnummer and returns every match, sorted by
-     * family name, given names and birth date. Nothing outside the registry is searched.
-     *
-     * @throws AccessDeniedException     for other roles or unknown accounts
-     * @throws IllegalArgumentException  for an empty or malformed query
-     * @throws TooManyPatientsException  if more than {@link FhirPatientClient#MAX_RESULTS} Patients match
-     * @throws FhirServerException       for FHIR failures
-     */
-    public List<PatientDto> searchPatients(UserDto principal, String query) {
-        requireClinicalRole(principal);
-        PatientSearchCriteria criteria = PatientSearchCriteria.parse(query);
-        List<String> known = registry.knownIds();
-        List<PatientDto> results = known.isEmpty() ? List.of() : patients.searchPatients(criteria, known).stream()
-                .map(mapper::toDto).sorted(SEARCH_ORDER).toList();
-        log.info("Patient search: accountId={}, results={}", principal.id(), results.size());
-        return results;
-    }
-
-    private static final Comparator<PatientDto> SEARCH_ORDER = Comparator
-            .comparing((PatientDto patient) -> officialName(patient).map(PatientName::family).orElse(""),
-                    String.CASE_INSENSITIVE_ORDER)
-            .thenComparing(patient -> officialName(patient).map(name -> String.join(" ", name.given())).orElse(""),
-                    String.CASE_INSENSITIVE_ORDER)
-            .thenComparing(patient -> patient.birthDate() == null ? "" : patient.birthDate())
-            .thenComparing(PatientDto::id);
-
-    private static Optional<PatientName> officialName(PatientDto patient) {
-        return patient.names().stream().filter(name -> "official".equals(name.use())).findFirst()
-                .or(() -> patient.names().stream().findFirst())
-                .map(name -> new PatientName(name.use(), name.text(),
-                        name.family() == null ? "" : name.family(), name.given()));
     }
 
     /**

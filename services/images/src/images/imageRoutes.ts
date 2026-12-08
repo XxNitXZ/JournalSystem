@@ -14,7 +14,7 @@
 //   2. multipart form within its limits (400, 413);
 //   3. patientId in the FHIR logical id format (400) and a file present (400);
 //   4. the bytes are a complete PNG or JPEG (400);
-//   5. Clinical C5: the patient is registered in MediCore and exists in FHIR (404; 503/502 if Clinical can't say);
+//   5. Clinical C6: the patient is registered in MediCore and exists in FHIR (404; 503/502 if Clinical can't say);
 //   6. one INSERT with a server-generated UUID (503/500 if the database fails), then 201 with the metadata only.
 //
 // POST /api/images/{id}/annotated (NIT-348): a DOCTOR stores a flattened PNG as an annotated copy of an original image.
@@ -27,7 +27,7 @@
 //   4. an upload slot (503 UPLOADS_BUSY, shared with uploads); exactly one file part `file` (400, 413);
 //   5. the bytes are a complete PNG (400 IMAGE_INVALID, IMAGE_DIMENSIONS_TOO_LARGE; a JPEG or anything else is
 //      IMAGE_TYPE_UNSUPPORTED);
-//   6. Clinical C5 for the original's patient (404 PATIENT_NOT_FOUND; 503/502);
+//   6. Clinical C6 for the original's patient (404 PATIENT_NOT_FOUND; 503/502);
 //   7. one atomic INSERT ... SELECT (imageRepository.ts), then 201 with the metadata.
 // Retries: with an Idempotency-Key the copy's id is derived from (DOCTOR, original, key), so sending the same submission
 // again (e.g. after a lost answer) stores nothing new and answers 200 with the first copy's metadata; the same key with

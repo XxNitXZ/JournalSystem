@@ -1,6 +1,6 @@
 # MediCore on local Kubernetes (kind)
 
-How to run the whole MediCore platform (PostgreSQL, Identity, Clinical, Messaging, MediPortal) in a local Kubernetes
+How to run the whole MediCore platform (PostgreSQL, Identity, Clinical, Messaging, Search, Images, MediPortal) in a local Kubernetes
 cluster, update it, look into it and recover it (EPIC-03, US-03.02: NIT-365, NIT-366, NIT-363, NIT-367). The service
 architecture itself is described in [architecture.md](architecture.md) (§7 schemas, §8 routes, §9 authentication).
 
@@ -52,7 +52,7 @@ local development database into it; that copies real account data, so only use i
 | `k8s/deploy` | Runs `generate-secrets` (creates `k8s/secrets.env`, or adds keys it lacks; never changes a value), runs `kubectl apply -k k8s/`, waits for PostgreSQL, provisions the Images schema and user (`provision-images.sql`, idempotent, §11), waits until all Deployments are ready and checks `http://localhost` (MediPortal, `/api/health`, and `POST /api/images` without a token = 401). | yes |
 | `k8s/redeploy` | After a code change: builds the given services (default: all), loads them and runs `kubectl rollout restart`; waits for the new pods. Data is kept. `-SkipBuild` / `--skip-build`. | yes |
 | `k8s/reset` | **Destructive**, asks you to type `medicore`: `-Data` / `--data` deletes the namespace `medicore` with the cluster's database; `-Cluster` / `--cluster` deletes the whole kind cluster. `-Yes` / `--yes` skips the question. | – |
-| `infrastructure/build-images` | Builds `medicore-{identity,clinical,messaging,mediportal,images}:dev`. | yes |
+| `infrastructure/build-images` | Builds `medicore-{identity,clinical,messaging,search,images,mediportal}:dev`. | yes |
 | `k8s/generate-secrets` | Writes `k8s/secrets.env` with random values; if it exists, only adds the keys it lacks (e.g. `IMAGES_DB_PASSWORD`) and never changes an existing value. Called by every `deploy`. | yes |
 
 Every script stops at the first failing step with a message that names the step and, where useful, what to check.
@@ -116,8 +116,8 @@ Use `kubectl config use-context kind-medicore` once, or add `--context kind-medi
 
 - **Self-healing.** Deployments and the StatefulSet keep the declared number of pods: a deleted or crashed pod is
   replaced. A new pod receives traffic only after its readiness probe passes (Spring Boot
-  `/actuator/health/readiness`, PostgreSQL `pg_isready`); the liveness probe restarts a pod that stops answering.
-  Measured (NIT-367): after deleting all four application pods at once, every Service had a Ready endpoint again
+  `/actuator/health/readiness`, Search (Quarkus) `/q/health/ready`, Images (Node.js) `/health/ready`, PostgreSQL `pg_isready`); the liveness probe restarts a pod that stops answering.
+  Measured (NIT-367, before Search existed): after deleting all four application pods at once, every Service had a Ready endpoint again
   after about 20 s. With one replica per service, that is also how long the service is unavailable.
 - **Persistence.** PostgreSQL stores its data on the PersistentVolumeClaim `data-postgres-0` (1 Gi, kind's
   `standard` StorageClass). Deleting the pod keeps the data; the StatefulSet reattaches the same claim (verified:
@@ -127,8 +127,9 @@ Use `kubectl config use-context kind-medicore` once, or add `--context kind-medi
 - **Scaling.** The services keep no session state: the login is a JWT cookie that every replica verifies with the same
   `JWT_SECRET`, so a request can go to any replica. Only Identity has been scaled and tested (3 replicas: a cookie
   from any replica was accepted by all three, and Envoy spread the requests evenly).
-- **Resources.** Each Java service requests 100m CPU / 384 Mi and may use up to 768 Mi (heap 75 % of it); MediPortal
-  32–64 Mi; Images (Node.js) 50m / 128 Mi, limit 384 Mi; PostgreSQL 256–512 Mi. No CPU limits (they slow the JVM's
+- **Resources.** Each Spring service requests 100m CPU / 384 Mi and may use up to 768 Mi (heap 75 % of it); Search
+  (Quarkus) 50m / 128 Mi, up to 384 Mi (about 125 Mi at rest; the heap may grow to 75 % of the limit under load); Images
+  (Node.js) 50m / 128 Mi, limit 384 Mi; MediPortal 32–64 Mi; PostgreSQL 256–512 Mi. No CPU limits (they slow the JVM's
   start-up).
 
 ## 9. Secrets
@@ -149,7 +150,7 @@ http://localhost. They are the checks used for NIT-363 and NIT-367 and work the 
 
 | Script | What it checks | Writes |
 |---|---|---|
-| `verify-platform.mjs` | Ingress routes (Contour/Envoy) and that `/internal` and `/actuator` are not exposed; MediPortal; registration, login, JWT cookie, expired/tampered/service tokens, role checks; journal access request (Identity ↔ Clinical); Clinical reading from the FHIR server; messaging. | 4 new synthetic accounts, one journal access request and one message thread per run; deleted at the end, also after a failure or Ctrl+C. `--keep` keeps them as the fixture of the next three scripts (and deletes the previous fixture); `--cleanup [--dry-run]` deletes the synthetic data of all earlier runs |
+| `verify-platform.mjs` | Ingress routes (Contour/Envoy) and that `/internal` and `/actuator` are not exposed; MediPortal; registration, login, JWT cookie, expired/tampered/service tokens, role checks; journal access request (Identity ↔ Clinical); Clinical reading from the FHIR server; Search (route, 401/403/400, a patient search over the registry and a practitioner search via FHIR, the old Clinical search gone); messaging. | 4 new synthetic accounts, one journal access request and one message thread per run; deleted at the end, also after a failure or Ctrl+C. `--keep` keeps them as the fixture of the next three scripts (and deletes the previous fixture); `--cleanup [--dry-run]` deletes the synthetic data of all earlier runs |
 | `verify-data.mjs` | Logs in again with the accounts of the last `verify-platform --keep` run and finds the message thread and the journal access request. Run it after deleting pods, restarting the node or scaling. | nothing |
 | `verify-images.mjs` | The Images service (NIT-868, NIT-310): login at Identity, uploads of PNGs and of baseline and progressive JPEGs (DOCTOR, STAFF) through Envoy and directly on the Service; listing (pages of 2) and download of every image byte for byte through Envoy with the security headers; read access for DOCTOR, STAFF and a PATIENT token linked to the run's patient, 403 for PATIENT tokens linked elsewhere or not at all, 400/404 for bad ids, cursors and limits; a check that the deployed MediPortal contains the gallery; for a FHIR test patient that is not registered and is registered only for the run (FHIR is only read; existing registrations are never used or deleted), 401/403 for missing, expired, forged, wrong-issuer and service tokens and for PATIENT, 400/404/413 for bad input (including JPEGs with damaged compressed data) with nothing stored, health and OpenAPI, no token in the logs, and the SHA-256 and length of every stored image in PostgreSQL. `--recreate-pods` also deletes the Images pod and `postgres-0` and checks the bytes again. Details in §11. | synthetic images and one temporary registry entry of its own; both deleted at the end, also after a failure or Ctrl+C (`--keep` keeps them) |
 | `verify-replicas.mjs` | Opens a `kubectl port-forward` to every Identity pod, logs in on each replica and checks that every other replica accepts the cookie; then 30 requests through Envoy. `--scale 3` scales Identity up first and back to its previous count afterwards. | nothing |
@@ -176,7 +177,7 @@ node k8s/tests/verify-platform.mjs --keep
 kubectl --context kind-medicore -n medicore delete pod postgres-0          # database pod
 kubectl --context kind-medicore -n medicore wait --for=condition=Ready pod/postgres-0 --timeout=180s
 node k8s/tests/verify-data.mjs http://localhost after-postgres-delete
-kubectl --context kind-medicore -n medicore delete pod -l 'app in (identity,clinical,messaging,mediportal)'
+kubectl --context kind-medicore -n medicore delete pod -l 'app in (identity,clinical,messaging,search,images,mediportal)'
 kubectl --context kind-medicore -n medicore get endpointslices -w           # Ctrl+C when every Service is ready again
 node k8s/tests/verify-data.mjs http://localhost after-app-pods-delete
 node k8s/tests/verify-replicas.mjs --scale 3

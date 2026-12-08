@@ -11,6 +11,7 @@ export default defineConfig(({ mode }) => {
     clinical: env.MEDIPORTAL_CLINICAL_URL,
     messaging: env.MEDIPORTAL_MESSAGING_URL,
     images: env.MEDIPORTAL_IMAGES_URL,
+    search: env.MEDIPORTAL_SEARCH_URL,
   })
   return {
     plugins: [react()],

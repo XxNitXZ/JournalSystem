@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 
 $Tag = 'dev'
-$All = @('identity', 'clinical', 'messaging', 'mediportal', 'images')
+$All = @('identity', 'clinical', 'messaging', 'search', 'images', 'mediportal')
 $Selected = if ($args.Count -gt 0) { $args } else { $All }
 
 # docker build writes its progress to stderr. Windows PowerShell 5.1 turns stderr lines into errors when the output is
@@ -35,6 +35,10 @@ foreach ($name in $Selected) {
             Write-Host "==> medicore-${name}:$Tag"
             $code = Invoke-DockerBuild @('-f', 'infrastructure/spring-service/Dockerfile', '--build-arg', "SERVICE=$name",
                 '-t', "medicore-${name}:$Tag", '.')
+        }
+        'search' {
+            Write-Host "==> medicore-search:$Tag"
+            $code = Invoke-DockerBuild @('-f', 'infrastructure/search/Dockerfile', '-t', "medicore-search:$Tag", '.')
         }
         'mediportal' {
             Write-Host "==> medicore-mediportal:$Tag"

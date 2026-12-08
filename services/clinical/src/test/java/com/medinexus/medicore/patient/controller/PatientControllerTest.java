@@ -291,61 +291,6 @@ class PatientControllerTest {
                 .andExpect(apiError("REGISTRY_FAILED"));
     }
 
-    // --- POST /api/patients/search ---
-
-    private static final String SEARCH = "{\"query\":\"Tolvan Testsson\"}";
-
-    @ParameterizedTest
-    @EnumSource(value = Role.class, names = {"DOCTOR", "STAFF"})
-    void doctorsAndStaffSearchWithTheQueryInTheBody(Role role) throws Exception {
-        when(patientService.searchPatients(user(role), "Tolvan Testsson")).thenReturn(List.of(PROFILE, PROFILE));
-        mvc.perform(post("/api/patients/search").with(csrf()).with(as(role))
-                        .contentType(MediaType.APPLICATION_JSON).content(SEARCH))
-                .andExpect(status().isOk())
-                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
-                .andExpect(content().json("[{\"id\":\"syn-profile-41\",\"gender\":\"female\"},{\"id\":\"syn-profile-41\"}]"));
-        verify(patientService).searchPatients(user(role), "Tolvan Testsson");
-    }
-
-    @Test
-    void searchRequiresAuthenticationAndTheClinicalRole() throws Exception {
-        mvc.perform(post("/api/patients/search").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(SEARCH))
-                .andExpect(status().isUnauthorized());
-        mvc.perform(post("/api/patients/search").with(csrf()).with(as(Role.PATIENT))
-                .contentType(MediaType.APPLICATION_JSON).content(SEARCH)).andExpect(status().isForbidden());
-        verify(patientService, never()).searchPatients(any(), any());
-    }
-
-    static Stream<Arguments> searchFailures() {
-        return Stream.of(
-                Arguments.of(new IllegalArgumentException("Search for at least two letters"), 400, ""),
-                Arguments.of(new AccessDeniedException("Access denied"), 403, ""),
-                Arguments.of(new com.medinexus.medicore.fhir.client.TooManyPatientsException(), 422,
-                        "{\"code\":\"TOO_MANY_RESULTS\"}"),
-                Arguments.of(fhir(FhirServerException.Type.UNAVAILABLE, null), 503, ""),
-                Arguments.of(fhir(FhirServerException.Type.INVALID_RESPONSE, null), 502, ""));
-    }
-
-    @ParameterizedTest
-    @MethodSource("searchFailures")
-    void searchFailuresAreMappedWithoutEchoingTheQuery(RuntimeException failure, int expectedStatus, String body)
-            throws Exception {
-        when(patientService.searchPatients(any(), any())).thenThrow(failure);
-        mvc.perform(post("/api/patients/search").with(csrf()).with(as(Role.STAFF))
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"query\":\"" + PERSONNUMMER + "\"}"))
-                .andExpect(status().is(expectedStatus))
-                .andExpect(body.isEmpty() ? genericError() : apiError(ApiErrorMatchers.codeIn(body)));
-    }
-
-    @Test
-    void unreadableSearchBodiesAreBadRequests() throws Exception {
-        for (String body : List.of("", "not json", "[\"Tolvan\"]")) {
-            mvc.perform(post("/api/patients/search").with(csrf()).with(as(Role.DOCTOR))
-                    .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isBadRequest());
-        }
-        verify(patientService, never()).searchPatients(any(), any());
-    }
-
     // --- US-04.03: GET /api/patients/me ---
 
     @Test

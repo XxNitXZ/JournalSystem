@@ -1,4 +1,4 @@
-// The Clinical C5 client (NIT-341, NIT-343) against a fake Clinical over real HTTP: answers, timeouts and the
+// The Clinical C6 client (NIT-341, NIT-343) against a fake Clinical over real HTTP: answers, timeouts and the
 // service token it sends.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
@@ -19,7 +19,7 @@ async function failsWith(promise: Promise<unknown>, status: number) {
   await assert.rejects(promise, (failure) => failure instanceof HttpError && failure.status === status)
 }
 
-describe('C5 GET /internal/patients/{id}/exists', () => {
+describe('C6 GET /internal/patients/{id}/exists', () => {
   test('204 means the patient exists, 404 that it does not', async () => {
     clinical.behaviour = { kind: 'directory', known: ['pat-1', 'a.b-C9'] }
     assert.equal(await client().patientExists('pat-1'), true)

@@ -7,7 +7,7 @@ $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $ClusterName = 'medicore'
 $Context = "kind-$ClusterName"     # every kubectl call names it, so another cluster can never be changed by accident
 $Namespace = 'medicore'
-$Services = @('identity', 'clinical', 'messaging', 'mediportal', 'images')
+$Services = @('identity', 'clinical', 'messaging', 'search', 'images', 'mediportal')
 
 # Runs a native command (kind, kubectl, docker). They write progress to stderr, which Windows PowerShell 5.1 turns into
 # errors when output is redirected; here stderr is shown as text and only the exit code decides. Returns the exit code.
