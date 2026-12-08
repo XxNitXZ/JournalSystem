@@ -796,7 +796,9 @@ originals), `content_type` (`image/png` or `image/jpeg`), `data bytea` (1 byte t
 TOAST, since PNG and JPEG are compressed already), `created_by bigint` (> 0, the account id from the token),
 `created_at timestamptz`. Indexes: `(patient_id, created_at DESC, id)` for a patient's images, and `original_id`.
 Migrations are SQL files (`services/images/migrations/V<n>__<name>.sql`) applied in order by the service at startup,
-with SHA-256 checksums in `images.schema_migrations` (a changed applied file stops the service, like Flyway), all in one
+with SHA-256 checksums in `images.schema_migrations` (a changed applied file stops the service, like Flyway; the
+checksum is taken after CRLF → LF so a Windows checkout matches the LF file in Git, and `.gitattributes` checks out
+`*.sql` with LF), all in one
 transaction under a PostgreSQL advisory lock, so replicas starting together don't collide. `images_svc` can't create
 schemas, so the schema and user come from `provision-images.sql` ([§7](#7-database-schemas)).
 

@@ -129,6 +129,10 @@ npm run dev                                              # node --watch src/serv
 ```
 
 On start the service listens at once, then applies its migrations; until they have run `/health/ready` answers 503.
+The migrations (`migrations/V<n>__<name>.sql`, `src/db/migrate.ts`) are recorded with a SHA-256 in
+`images.schema_migrations`, and an applied file that was changed stops the service, like Flyway. The checksum is taken
+after CRLF → LF, so a Windows checkout with `core.autocrlf=true` has the same checksum as the LF file in Git;
+`.gitattributes` also checks out every `*.sql` with LF. Any other change, whitespace included, still counts as a change.
 Clinical must run on `CLINICAL_URL` for uploads (C6); reading needs only the database. MediPortal's Vite proxy forwards
 `/api/images` to `http://localhost:3000` (`MEDIPORTAL_IMAGES_URL` to change it).
 
@@ -148,11 +152,12 @@ stored on failure),
 headers, chunked streaming, the download limits),
 `imageFormat` (the PNG/JPEG checks, damaged compressed JPEG data, the decoder and its limits), `clinicalClient` (C6
 over real HTTP against a fake Clinical: answers, timeouts, the service token), `jwt` (the Java contract), `health`
-(probes, OpenAPI, log redaction), and two that need something outside Node and are **skipped** unless it is
-configured:
+(probes, OpenAPI, log redaction), `migrate` (migration checksums: the recorded V1 checksum, CRLF and mixed line endings
+give the same checksum, every real change, whitespace included, gives another), and two that need something outside
+Node and are **skipped** unless it is configured:
 
 - **`db.test.ts`**: the real PostgreSQL repository and migrations (byte identity, constraints, concurrent
-  migrations, rights of `images_svc`, a full upload through the app, keyset pages at microsecond precision, the
+  migrations, a CRLF checkout of the applied files accepted and a changed one refused, rights of `images_svc`, a full upload through the app, keyset pages at microsecond precision, the
   listing read from the index without a sort, chunk reads, a 9 MiB download through the app; annotated copies: the atomic insert, the original unchanged, concurrent identical and separate submissions). Runs only when `PGDATABASE=medinexus_test`,
   `PGHOST` is `localhost`/`127.0.0.1` and `IMAGES_DB_PASSWORD` is set, so it can never touch the dev database or the
   cluster. Its rows have a `nit343-<pid>-` patient id and are deleted at the end.
