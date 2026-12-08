@@ -9,7 +9,8 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "node scripts/run-tests.mjs",
-    "test:browser": "node tests/browser/image-editor.browser.mjs"
+    "test:browser": "node tests/browser/image-editor.browser.mjs",
+    "test:browser:search": "node tests/browser/search-images.browser.mjs"
   },
   "dependencies": {
     "lucide-react": "1.61.0",

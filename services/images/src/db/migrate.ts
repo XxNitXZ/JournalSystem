@@ -2,7 +2,9 @@
 //
 // - migrations/V<version>__<name>.sql, applied in version order, each exactly once;
 // - the applied versions and a SHA-256 of each file are recorded in images.schema_migrations; a changed or missing
-//   file that was already applied stops the migration (the service then never becomes ready);
+//   file that was already applied stops the migration (the service then never becomes ready). The SHA-256 is taken
+//   after CRLF -> LF, so a Windows checkout (core.autocrlf=true) has the same checksum as the LF file in Git, which
+//   every recorded checksum was computed from; any other change, including whitespace, is still a change;
 // - everything runs in one transaction that first takes a PostgreSQL advisory lock, so several replicas starting at
 //   once wait for each other and the second one finds nothing left to do (repeatable and concurrency-safe).
 //
@@ -26,14 +28,24 @@ const FILE = /^V(\d{1,6})__([a-z0-9_]{1,64})\.sql$/
 // Any fixed number works; it only has to be the same for every replica of this service.
 const LOCK_KEY = 74_200_309
 
+/** The file's text with CRLF line endings turned into LF (only CR directly before LF; a lone CR is kept). */
+export function normalizeLineEndings(text: string): string {
+  return text.replace(/\r\n/g, '\n')
+}
+
+/** The checksum recorded in schema_migrations: SHA-256 (hex) of the migration text after normalizeLineEndings. */
+export function migrationChecksum(text: string): string {
+  return createHash('sha256').update(normalizeLineEndings(text)).digest('hex')
+}
+
 export async function loadMigrations(dir: URL = MIGRATIONS_DIR): Promise<Migration[]> {
   const migrations: Migration[] = []
   for (const file of await readdir(dir)) {
     const match = FILE.exec(file)
     if (!match) continue
-    const sql = await readFile(new URL(file, dir), 'utf8')
-    migrations.push({ version: Number(match[1]), name: match[2]!, sql,
-      checksum: createHash('sha256').update(sql).digest('hex') })
+    // Run and checksum the same text, the LF form, whatever line endings the checkout gave the file.
+    const sql = normalizeLineEndings(await readFile(new URL(file, dir), 'utf8'))
+    migrations.push({ version: Number(match[1]), name: match[2]!, sql, checksum: migrationChecksum(sql) })
   }
   migrations.sort((a, b) => a.version - b.version)
   migrations.forEach((m, i) => {

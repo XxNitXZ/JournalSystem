@@ -7,11 +7,15 @@
 // it writes has a patient id starting with TEST_PREFIX and is deleted again at the end.
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { after, before, describe, test } from 'node:test'
 import type pg from 'pg'
 import { ClinicalClient } from '../src/clinical/clinicalClient.ts'
 import { loadConfig } from '../src/config.ts'
-import { loadMigrations, migrate, MigrationError } from '../src/db/migrate.ts'
+import { loadMigrations, migrate, MigrationError, MIGRATIONS_DIR } from '../src/db/migrate.ts'
 import type { Migration } from '../src/db/migrate.ts'
 import { createPool } from '../src/db/pool.ts'
 import { HttpError } from '../src/errors.ts'
@@ -75,6 +79,31 @@ describe('PostgreSQL (medinexus_test)', { skip: guard }, () => {
       const changed = migrations.map((m) => ({ ...m, checksum: '0'.repeat(64) }))
       await assert.rejects(migrate(pool, changed), MigrationError)
       await assert.rejects(migrate(pool, []), MigrationError)
+    })
+
+    test('a CRLF checkout of the applied files is accepted; a genuinely changed file still stops the migration', async () => {
+      // A Windows checkout with core.autocrlf=true gives CRLF files; the checksums recorded here were computed from LF.
+      const dir = await mkdtemp(join(tmpdir(), 'images-migrations-'))
+      try {
+        const folder = async (name: string, change: (text: string) => string) => {
+          await mkdir(join(dir, name))
+          for (const file of await readdir(MIGRATIONS_DIR)) {
+            if (!file.endsWith('.sql')) continue
+            const text = (await readFile(new URL(file, MIGRATIONS_DIR), 'utf8')).replace(/\r\n/g, '\n')
+            await writeFile(join(dir, name, file), change(text), 'utf8')
+          }
+          return loadMigrations(pathToFileURL(`${join(dir, name)}/`))
+        }
+        const crlf = await folder('crlf', (text) => text.replace(/\n/g, '\r\n'))
+        assert.deepEqual(crlf.map((m) => m.checksum), migrations.map((m) => m.checksum))
+        assert.deepEqual(await migrate(pool, crlf), [], 'nothing is applied again')
+        const changed = await folder('changed', (text) => `${text}\n-- an edit after the migration was applied\n`.replace(/\n/g, '\r\n'))
+        await assert.rejects(migrate(pool, changed), (e: Error) => e instanceof MigrationError && /was changed after it was applied/.test(e.message))
+        const recorded = await pool.query<{ version: number; checksum: string }>('SELECT version, checksum FROM schema_migrations ORDER BY version')
+        assert.deepEqual(recorded.rows.map((r) => [r.version, r.checksum]), migrations.map((m) => [m.version, m.checksum]), 'checksums untouched')
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
     })
 
     test('the table has the agreed columns, constraints and indexes', async () => {

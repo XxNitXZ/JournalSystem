@@ -1,10 +1,11 @@
-// Shared by verify-images.mjs and MediPortal's browser test (MediPortal/tests/browser/image-editor.browser.mjs): the
+// Shared by verify-images.mjs, verify-search.mjs and MediPortal's browser tests (MediPortal/tests/browser/): the
 // cluster helpers, synthetic PNGs, test tokens and the run's own test patient, with a cleanup that deletes what one run
 // created and nothing else.
 //
 // The test patient: an existing KTH FHIR test patient that is neither in the cluster's registry nor linked to an
-// account, registered for the run only (directly in PostgreSQL). FHIR is only READ, with one
-// `GET Patient?_count=50&_elements=id` (ids only, never printed). Nothing is ever written to FHIR.
+// account, registered for the run only (directly in PostgreSQL). FHIR is only READ: `GET Patient?_count=50&_elements=id`
+// here, and with fhirGet the GETs verify-search.mjs and the browser tests need (never printed). Nothing is ever written
+// to FHIR.
 import { execFileSync } from 'node:child_process'
 import { createHash, createHmac } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
@@ -141,30 +142,50 @@ export async function listAll(base, token, patientId, limit = 100) {
 
 // ---------------------------------------------------------------- the run's test patient
 
+/** The FHIR server the cluster uses (FHIR_BASE_URL of Clinical's ConfigMap), without a trailing slash. */
+export function fhirBaseUrl() {
+  const configName = kubectl('get', 'deployment/clinical', '-o', 'jsonpath={.spec.template.spec.containers[0].envFrom[0].configMapRef.name}')
+  return kubectl('get', `configmap/${configName}`, '-o', 'jsonpath={.data.FHIR_BASE_URL}').replace(/\/+$/, '')
+}
+
+/** A read-only FHIR request (GET only; nothing is ever written to FHIR). `path` is relative, e.g. `Patient/123`. */
+export async function fhirGet(path, base = fhirBaseUrl()) {
+  const res = await fetch(`${base}/${path}`, { method: 'GET', headers: { Accept: 'application/fhir+json' },
+    signal: AbortSignal.timeout(30000) })
+  if (!res.ok) throw new Error(`FHIR GET answered ${res.status}`)
+  return res.json()
+}
+
+/** The given FHIR patient ids that are already registered in the cluster or linked to an account. */
+export function takenPatientIds(ids) {
+  const valid = ids.filter((id) => FHIR_ID.test(id ?? ''))
+  if (valid.length === 0) return new Set()
+  return new Set(sql(`SELECT fhir_patient_id FROM clinical.registered_patients WHERE fhir_patient_id IN (${quoted(valid)})
+    UNION SELECT fhir_patient_id FROM identity.users WHERE fhir_patient_id IN (${quoted(valid)});`).split('\n').filter(Boolean))
+}
+
 /** The id of an existing KTH FHIR test patient that is not registered and not linked to an account (GET only). */
 export async function freeFhirPatient() {
-  const configName = kubectl('get', 'deployment/clinical', '-o', 'jsonpath={.spec.template.spec.containers[0].envFrom[0].configMapRef.name}')
-  const fhirBase = kubectl('get', `configmap/${configName}`, '-o', 'jsonpath={.data.FHIR_BASE_URL}').replace(/\/+$/, '')
-  const res = await fetch(`${fhirBase}/Patient?_count=50&_elements=id`, { method: 'GET',
-    headers: { Accept: 'application/fhir+json' }, signal: AbortSignal.timeout(20000) })
-  if (!res.ok) throw new Error(`FHIR search answered ${res.status}`)
-  const bundle = await res.json()
+  const bundle = await fhirGet('Patient?_count=50&_elements=id')
   const ids = [...new Set((bundle?.entry ?? []).map((e) => e?.resource?.id).filter((id) => FHIR_ID.test(id ?? '')))]
   if (ids.length === 0) throw new Error('no patient id could be read from the FHIR server (read-only GET)')
-  const taken = new Set(sql(`SELECT fhir_patient_id FROM clinical.registered_patients WHERE fhir_patient_id IN (${quoted(ids)})
-    UNION SELECT fhir_patient_id FROM identity.users WHERE fhir_patient_id IN (${quoted(ids)});`).split('\n').filter(Boolean))
+  const taken = takenPatientIds(ids)
   const free = ids.find((id) => !taken.has(id))
   if (!free) throw new Error('every FHIR test patient read is already registered or linked; none is free for an isolated run')
   return free
 }
 
 /**
- * Registers a free FHIR test patient for this run (registered_by = `accountId`). Returns the registry row's identity
- * and the database time before it, from which on the run's images are counted.
+ * Registers a free FHIR test patient for this run (registered_by = `accountId`): `patientId` if given (it must be
+ * free), otherwise freeFhirPatient(). Returns the registry row's identity and the database time before it, from which
+ * on the run's images are counted.
  */
-export async function registerRunPatient(accountId) {
+export async function registerRunPatient(accountId, patientId = null) {
   if (!ACCOUNT_ID.test(String(accountId))) throw new Error('the registering account id is missing')
-  const patientId = await freeFhirPatient()
+  if (patientId !== null && (!FHIR_ID.test(patientId) || takenPatientIds([patientId]).size > 0)) {
+    throw new Error('the chosen test patient is not a free FHIR patient id')
+  }
+  patientId ??= await freeFhirPatient()
   const since = sql('SELECT clock_timestamp()::text;')
   if (!TIMESTAMP.test(since)) throw new Error('unexpected database time format')
   const at = sql(`INSERT INTO clinical.registered_patients (fhir_patient_id, registered_by, registered_at)

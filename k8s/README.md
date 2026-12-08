@@ -23,4 +23,4 @@ Quick start (Windows PowerShell; macOS/Linux: the same names with `.sh`, run wit
 | `cluster-up.*`, `deploy.*`, `redeploy.*`, `reset.*`, `lib.*` | Automation (NIT-366) |
 | `generate-secrets.*`, `secrets.env.example` | Creates the gitignored `secrets.env`, or adds missing keys without changing existing values |
 | `load-test-data.*` | Optional: copies rows from a local development database into the cluster |
-| `tests/` | Verification of the running cluster: `node k8s/tests/verify-platform.mjs`, `verify-data.mjs`, `verify-replicas.mjs`, `verify-images.mjs` (docs/kubernetes.md §10, §11) |
+| `tests/` | Verification of the running cluster: `node k8s/tests/verify-platform.mjs`, `verify-data.mjs`, `verify-replicas.mjs`, `verify-images.mjs`, `verify-search.mjs` (docs/kubernetes.md §10, §11) |

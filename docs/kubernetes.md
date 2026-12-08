@@ -28,7 +28,7 @@ scripts were run in Git Bash on Windows against the same cluster (`cluster-up.sh
 Windows (from the repository root):
 
 ```powershell
-.\k8s\cluster-up.ps1     # kind cluster + Contour + build and load the 5 images   (~3-6 min the first time)
+.\k8s\cluster-up.ps1     # kind cluster + Contour + build and load the 6 images   (~3-6 min the first time)
 .\k8s\deploy.ps1         # secrets + kubectl apply -k k8s/ + provision + wait      (~2-3 min)
 start http://localhost
 ```
@@ -49,7 +49,7 @@ local development database into it; that copies real account data, so only use i
 | Script (`.ps1` / `.sh`) | What it does | Safe to repeat |
 |---|---|---|
 | `k8s/cluster-up` | Creates the kind cluster `medicore` (or reuses it), installs or updates Contour, builds the images and loads them into the node. `-SkipBuild` / `--skip-build`: only load. | yes |
-| `k8s/deploy` | Runs `generate-secrets` (creates `k8s/secrets.env`, or adds keys it lacks; never changes a value), runs `kubectl apply -k k8s/`, waits for PostgreSQL, provisions the Images schema and user (`provision-images.sql`, idempotent, §11), waits until all Deployments are ready and checks `http://localhost` (MediPortal, `/api/health`, and `POST /api/images` without a token = 401). | yes |
+| `k8s/deploy` | Runs `generate-secrets` (creates `k8s/secrets.env`, or adds keys it lacks; never changes a value), runs `kubectl apply -k k8s/`, waits for PostgreSQL, provisions the Images schema and user (`provision-images.sql`, idempotent, §11), waits until all Deployments are ready and checks `http://localhost` (MediPortal, `/api/health`, and without a token `POST /api/images` and `GET /api/search/practitioners` = 401). | yes |
 | `k8s/redeploy` | After a code change: builds the given services (default: all), loads them and runs `kubectl rollout restart`; waits for the new pods. Data is kept. `-SkipBuild` / `--skip-build`. | yes |
 | `k8s/reset` | **Destructive**, asks you to type `medicore`: `-Data` / `--data` deletes the namespace `medicore` with the cluster's database; `-Cluster` / `--cluster` deletes the whole kind cluster. `-Yes` / `--yes` skips the question. | – |
 | `infrastructure/build-images` | Builds `medicore-{identity,clinical,messaging,search,images,mediportal}:dev`. | yes |
@@ -144,15 +144,16 @@ is the template.
 
 ## 10. Verification tests (`k8s/tests/`)
 
-Four Node.js scripts (Node 18 or newer, no `npm install`) check the running cluster from outside, through
+Five Node.js scripts (Node 18 or newer, no `npm install`) check the running cluster from outside, through
 http://localhost. They are the checks used for NIT-363 and NIT-367 and work the same on Windows, macOS and Linux
 (verified on Windows only). Run them from the repository root after `deploy`:
 
 | Script | What it checks | Writes |
 |---|---|---|
-| `verify-platform.mjs` | Ingress routes (Contour/Envoy) and that `/internal` and `/actuator` are not exposed; MediPortal; registration, login, JWT cookie, expired/tampered/service tokens, role checks; journal access request (Identity ↔ Clinical); Clinical reading from the FHIR server; Search (route, 401/403/400, a patient search over the registry and a practitioner search via FHIR, the old Clinical search gone); messaging. | 4 new synthetic accounts, one journal access request and one message thread per run; deleted at the end, also after a failure or Ctrl+C. `--keep` keeps them as the fixture of the next three scripts (and deletes the previous fixture); `--cleanup [--dry-run]` deletes the synthetic data of all earlier runs |
+| `verify-platform.mjs` | Ingress routes (Contour/Envoy) and that `/internal` and `/actuator` are not exposed; MediPortal; registration, login, JWT cookie, expired/tampered/service tokens, role checks; journal access request (Identity ↔ Clinical); Clinical reading from the FHIR server; Search (route, 401/403/400, a patient search over the registry and a practitioner search via FHIR, the old Clinical search gone); messaging. | 4 new synthetic accounts, one journal access request and one message thread per run; deleted at the end, also after a failure or Ctrl+C. `--keep` keeps them as the fixture of the other scripts and MediPortal's browser tests (and deletes the previous fixture); `--cleanup [--dry-run]` deletes the synthetic data of all earlier runs |
 | `verify-data.mjs` | Logs in again with the accounts of the last `verify-platform --keep` run and finds the message thread and the journal access request. Run it after deleting pods, restarting the node or scaling. | nothing |
 | `verify-images.mjs` | The Images service (NIT-868, NIT-310): login at Identity, uploads of PNGs and of baseline and progressive JPEGs (DOCTOR, STAFF) through Envoy and directly on the Service; listing (pages of 2) and download of every image byte for byte through Envoy with the security headers; read access for DOCTOR, STAFF and a PATIENT token linked to the run's patient, 403 for PATIENT tokens linked elsewhere or not at all, 400/404 for bad ids, cursors and limits; a check that the deployed MediPortal contains the gallery; for a FHIR test patient that is not registered and is registered only for the run (FHIR is only read; existing registrations are never used or deleted), 401/403 for missing, expired, forged, wrong-issuer and service tokens and for PATIENT, 400/404/413 for bad input (including JPEGs with damaged compressed data) with nothing stored, health and OpenAPI, no token in the logs, and the SHA-256 and length of every stored image in PostgreSQL. `--recreate-pods` also deletes the Images pod and `postgres-0` and checks the bytes again. Details in §11. | synthetic images and one temporary registry entry of its own; both deleted at the end, also after a failure or Ctrl+C (`--keep` keeps them) |
+| `verify-search.mjs` | Search (EPIC-05) and Search together with Images: for a FHIR test patient that is not registered (one with an Encounter with a Practitioner and a Condition; FHIR is only read), that none of the four Search endpoints returns it before it is registered (Clinical C5) and all of them do afterwards, for DOCTOR and STAFF (name, condition, both, the narrowing filters, a practitioner's patients, a practitioner's encounters on a day); 400 for invalid input, 401 without login, 403 for PATIENT; `/internal/**` (C5, C6) and `/q/*` not reachable through the Ingress; then the DOCTOR uploads an image for the patient Search returned (Images asks Clinical C6), annotates it, and the original (unchanged bytes) and the copy are listed and downloadable, STAFF cannot annotate and an unlinked PATIENT cannot list. | one temporary registry entry and synthetic images of its own; deleted at the end, also after a failure or Ctrl+C |
 | `verify-replicas.mjs` | Opens a `kubectl port-forward` to every Identity pod, logs in on each replica and checks that every other replica accepts the cookie; then 30 requests through Envoy. `--scale 3` scales Identity up first and back to its previous count afterwards. | nothing |
 
 ```bash
@@ -160,8 +161,13 @@ node k8s/tests/verify-platform.mjs --keep          # first: creates and keeps th
 node k8s/tests/verify-data.mjs                     # data still there, platform answers
 node k8s/tests/verify-replicas.mjs --scale 3       # authentication across 3 Identity replicas (~1 min)
 node k8s/tests/verify-images.mjs --recreate-pods   # Images: upload, listing, download, authorization, restart (~1 min)
+node k8s/tests/verify-search.mjs                   # Search, and Search + Images together (~30 s)
 node k8s/tests/verify-platform.mjs --cleanup       # last: deletes the kept accounts (and any older synthetic data)
 ```
+
+The same fixture drives MediPortal's two browser tests (Chrome or Edge, `MediPortal/README.md`): `cd MediPortal; npm run
+test:browser` (the image editor) and `npm run test:browser:search` (Find a patient → profile → upload → annotate, Doctor's
+day, no search for PATIENT).
 
 `node k8s/tests/verify-platform.mjs` without `--keep` is a self-contained check that leaves nothing behind.
 `--cleanup --dry-run` only reports what `--cleanup` would delete, per run tag.
