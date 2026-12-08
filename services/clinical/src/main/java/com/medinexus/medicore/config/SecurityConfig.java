@@ -34,8 +34,9 @@ import jakarta.servlet.http.HttpServletResponse;
  *   <li>The Lab 1 clinical routes with the same roles, copied unchanged from the monolith's {@code SecurityConfig}
  *       (docs/architecture.md §2, Clinical). Their controllers move here in NIT-333; until then an allowed request
  *       reaches no handler and gets 404.</li>
- *   <li>{@code /internal/**}: service tokens only ({@code ROLE_SERVICE}), for the internal API C1–C4 (§12). A user
- *       token gets 403. The Ingress never routes these paths (§8).</li>
+ *   <li>{@code /internal/**}: service tokens only ({@code ROLE_SERVICE}), for the internal API C1–C6 (§12): C1–C4
+ *       for Identity, C5 for Search (NIT-353), C6 for the Images service (NIT-341). A user token gets 403. The Ingress never routes these
+ *       paths (§8).</li>
  *   <li>The health check (Kubernetes probes) and the OpenAPI docs are public.</li>
  *   <li>Everything else is denied, for every role.</li>
  * </ul>
@@ -76,7 +77,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/v3/api-docs/**", "/v3/api-docs.yaml", "/swagger-ui/**",
                                 "/swagger-ui.html").permitAll()
-                        // Service-to-service endpoints C1–C4 (docs/architecture.md §12); never with a user token.
+                        // Service-to-service endpoints C1–C6 (docs/architecture.md §12); never with a user token.
                         .requestMatchers("/internal/**").hasRole("SERVICE")
                         // Register a new FHIR Patient.
                         .requestMatchers(HttpMethod.POST, "/api/patients").hasAnyRole("DOCTOR", "STAFF")

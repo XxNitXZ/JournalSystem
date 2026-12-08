@@ -17,11 +17,12 @@ Kubernetes the Ingress does the same with the same prefixes (`docs/architecture.
 | `/api/auth`, `/api/journal-access`, `/api/journal-access-requests`, `/api/health` | Identity | `http://localhost:8091` |
 | `/api/patients`, `/api/practitioners`, `/api/organizations` | Clinical | `http://localhost:8092` |
 | `/api/messages` | Messaging | `http://localhost:8093` |
+| `/api/images` | Images | `http://localhost:3000` |
 
 Rules match whole path segments (`/api/journal-access` never catches `/api/journal-access-requests`), and nothing else
 is forwarded: `/internal/**` (service-to-service only), `/actuator/**` and unknown paths never reach a service. Because
 the browser only sees one origin, no CORS is needed. Other service addresses can be set in `.env.local` with
-`MEDIPORTAL_IDENTITY_URL`, `MEDIPORTAL_CLINICAL_URL` and `MEDIPORTAL_MESSAGING_URL` (see `.env.example`); they are read
+`MEDIPORTAL_IDENTITY_URL`, `MEDIPORTAL_CLINICAL_URL`, `MEDIPORTAL_MESSAGING_URL` and `MEDIPORTAL_IMAGES_URL` (see `.env.example`); they are read
 only by the Vite config and never built into the bundle.
 
 ## Running locally (Windows PowerShell)
@@ -54,6 +55,38 @@ only by the Vite config and never built into the bundle.
 | `npm run build` | Type check (`tsc -b`) and production build to `dist/` |
 | `npm run lint` | ESLint |
 | `npm run preview` | Serves `dist/` with the same API proxy |
+| `npm run test:browser` | The image editor in a real browser against the local cluster (below); `-- --headed` shows the window |
+
+## Image annotation (US-04.03)
+
+On a patient's profile a DOCTOR opens an original image in the gallery and chooses **Annotate**: a modal editor
+(`src/features/images/editor/`, native HTML Canvas) with these controls:
+
+| Control | What it does |
+|---|---|
+| Draw | Freehand lines with a mouse, pen or finger |
+| Text | Click (or press Enter on the image) to place a text; drag it, or use the arrow keys (Shift: larger steps), to move the selected text |
+| Color, Line width, Text size | Six named colors; four line widths; three text sizes |
+| Undo, Ctrl+Z (⌘Z) | Removes the last change (not while typing in the text field) |
+| Save annotated copy | Stores the drawing flattened onto the image as a **new PNG**; the original is not changed |
+| Cancel, Escape | Close the editor; with unsaved annotations it asks first |
+
+The copy appears in the gallery with an *Annotated* badge; copies cannot be annotated again (annotate the original).
+STAFF and PATIENT see the copies but no Annotate button. If the PNG would be over 10 MB, nothing is saved and the
+editor offers an explicit lower resolution (**Save at W × H pixels**). Closing or reloading the page with unsaved
+annotations asks first; the browser's back button does not (see `docs/architecture.md` §17).
+
+**Browser test** (`tests/browser/image-editor.browser.mjs`, NIT-349): drives the deployed application at
+http://localhost (Envoy) with `playwright-core` and the Chrome or Edge already installed (`npm install` does not
+download a browser for it). It needs the synthetic accounts from `node k8s/tests/verify-platform.mjs --keep` and
+creates only synthetic data (a free FHIR test patient registered for the run, generated PNGs), which it deletes at the
+end, also after a failure:
+
+```powershell
+node k8s/tests/verify-platform.mjs --keep     # from the repository root: synthetic DOCTOR, STAFF, PATIENT
+cd MediPortal; npm run test:browser
+node k8s/tests/verify-platform.mjs --cleanup  # afterwards, from the repository root
+```
 
 The end-to-end HTTP regression with the real services (`infrastructure/local/run-http-regression.ps1`) and the manual
 browser checklist (`docs/manual-browser-checklist.md`) are described in `infrastructure/local/README.md`.

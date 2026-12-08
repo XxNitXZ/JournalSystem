@@ -1,0 +1,21 @@
+# Build context for the Images service image
+# (infrastructure/images/Dockerfile, context: services/images/).
+#
+# Allow-list: only what `npm ci`, `npm run build` and the runtime need.
+# node_modules/ and dist/ are rebuilt inside the image; tests and fixtures stay out.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!src/
+!migrations/
+
+# Never send local env files or secrets.
+**/.env
+**/.env.*
+**/*.local
+**/*.secret
+**/*.secrets
+**/*.key
+**/*.pem

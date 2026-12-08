@@ -17,6 +17,7 @@ import DiagnosesSection from './DiagnosesSection.tsx'
 import { listOwnDiagnoses } from './diagnosisService.ts'
 import EncountersSection from './EncountersSection.tsx'
 import { listOwnEncounters } from './encounterService.ts'
+import ImagesSection from '../images/ImagesSection.tsx'
 
 type RecordState = { status: 'loading' } | { status: 'failed'; message: string } | { status: 'loaded'; record: PatientProfileDto }
 
@@ -51,6 +52,7 @@ function MyMedicalRecordPage() {
           <ObservationsSection load={listOwnObservations} />
           <DiagnosesSection load={listOwnDiagnoses} />
           <ClinicalNotesSection load={listOwnNotes} emptyText="No clinical notes have been recorded yet." />
+          <ImagesSection patientId={state.record.id} />
         </>
       )}
       <p><Link to="/patient" className="text-link"><ArrowLeft size={18} aria-hidden="true" />Back to dashboard</Link></p>

@@ -22,6 +22,7 @@ resources:
   - identity.yaml
   - clinical.yaml
   - messaging.yaml
+  - images.yaml
   - search.yaml
   - mediportal.yaml
   - ingress.yaml
@@ -37,11 +38,21 @@ configMapGenerator:
       - FHIR_BASE_URL=https://hapi-fhir.app.cloud.cbh.kth.se/fhir
       # Plain http on localhost, so the cookie can't require HTTPS.
       - JWT_COOKIE_SECURE=false
-  # What Postgres runs on its first start: create the schemas and service users (postgres.yaml).
+  # Connection settings of the Images service (Node.js, NIT-868), in node-postgres' own PG* variables instead of a
+  # JDBC URL. It listens on 3000, not 8080.
+  - name: images-config
+    literals:
+      - PGHOST=postgres
+      - PGPORT=5432
+      - PGDATABASE=medinexus_db
+      - PGUSER=images_svc
+  # What Postgres runs on its first start: create the schemas and service users (postgres.yaml). The deploy scripts
+  # also run provision-images.sql on an existing database (NIT-342).
   - name: postgres-init
     files:
       - postgres/init-schemas.sql
       - postgres/10-init-schemas.sh
+      - postgres/provision-images.sql
 
 secretGenerator:
   # Passwords and the JWT key, read from k8s/secrets.env. That file is gitignored: copy k8s/secrets.env.example and

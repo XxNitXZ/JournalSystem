@@ -330,6 +330,32 @@ docker exec -i -e PGPASSWORD="$DB_PASSWORD" medinexus-postgres psql -U medinexus
   < infrastructure/database/init-schemas.sql
 ```
 
+### The Images service's schema (NIT-342)
+
+The Node.js Images service (`services/images`) has its own schema `images` and user `images_svc`, created by
+`provision-images.sql`. It only adds that user and schema if they are missing and never touches other schemas, users
+or data, so it is safe on a database that is already in use and can be run any number of times. An existing
+`images_svc` keeps its password; only `-ResetPassword` / `--reset-password` sets it again from `.env`:
+
+```powershell
+.\infrastructure\database\provision-images.ps1                          # medinexus_db and medinexus_test
+.\infrastructure\database\provision-images.ps1 -Database medinexus_test
+.\infrastructure\database\provision-images.ps1 -ResetPassword           # after changing IMAGES_DB_PASSWORD in .env
+```
+
+```bash
+bash infrastructure/database/provision-images.sh                          # medinexus_db and medinexus_test
+bash infrastructure/database/provision-images.sh medinexus_test
+bash infrastructure/database/provision-images.sh --reset-password         # after changing IMAGES_DB_PASSWORD in .env
+```
+
+The scripts read `DB_PASSWORD` (the owner, to run the SQL) and `IMAGES_DB_PASSWORD` from `.env`; without
+`IMAGES_DB_PASSWORD` the user gets `DB_PASSWORD`, like the other local service users. The password is passed through
+the environment, never on a command line. The last line of output says whether the user was created, kept its
+password or got a new one. A stopped `medinexus-postgres` container is started for the run and stopped
+again. The tables themselves are created by the service's own migrations when it starts
+(`services/images/migrations`, see [services/images/README.md](../../services/images/README.md)).
+
 Don't run `migrate-lab1-data.sql` yet. It copies the Lab 1 data into the new schemas at the EPIC-02 cut-over (the
 file header has the exact steps). The section below describes the Lab 1 monolith's migrations, which stay unchanged
 until then.

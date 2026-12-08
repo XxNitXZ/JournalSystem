@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 TAG=dev
-ALL=(identity clinical messaging search mediportal)
+ALL=(identity clinical messaging search images mediportal)
 SELECTED=("$@")
 [ ${#SELECTED[@]} -eq 0 ] && SELECTED=("${ALL[@]}")
 
@@ -28,6 +28,10 @@ for name in "${SELECTED[@]}"; do
     mediportal)
       echo "==> medicore-mediportal:$TAG"
       docker build -f infrastructure/mediportal/Dockerfile -t "medicore-mediportal:$TAG" MediPortal
+      ;;
+    images)
+      echo "==> medicore-images:$TAG"
+      docker build -f infrastructure/images/Dockerfile -t "medicore-images:$TAG" services/images
       ;;
     *)
       echo "Unknown image '$name'. Choose from: ${ALL[*]}" >&2

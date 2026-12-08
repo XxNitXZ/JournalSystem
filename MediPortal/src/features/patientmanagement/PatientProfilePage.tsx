@@ -22,6 +22,8 @@ import DiagnosesSection from '../medicalrecord/DiagnosesSection.tsx'
 import { listPatientDiagnoses } from '../medicalrecord/diagnosisService.ts'
 import EncountersSection from '../medicalrecord/EncountersSection.tsx'
 import { listPatientEncounters } from '../medicalrecord/encounterService.ts'
+import ImagesSection from '../images/ImagesSection.tsx'
+import { canAnnotateImages } from '../images/imageForm.ts'
 import type { ApiRequestOptions } from '../../services/apiClient.ts'
 
 type ProfileState = { status: 'loading' } | { status: 'failed'; message: string } | { status: 'loaded'; patient: PatientProfileDto }
@@ -91,6 +93,7 @@ function PatientProfile({ id }: { id: string }) {
       <ObservationsSection load={loadObservations} createFor={canEditPatients(user?.role) ? id : undefined} />
       <DiagnosesSection load={loadDiagnoses} createFor={canEditPatients(user?.role) ? id : undefined} />
       <ClinicalNotesSection load={loadNotes} createFor={canEditPatients(user?.role) ? id : undefined} />
+      <ImagesSection patientId={id} uploadFor={canEditPatients(user?.role) ? id : undefined} annotate={canAnnotateImages(user?.role)} />
     </>
   )
 }

@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 
 $Tag = 'dev'
-$All = @('identity', 'clinical', 'messaging', 'search', 'mediportal')
+$All = @('identity', 'clinical', 'messaging', 'search', 'images', 'mediportal')
 $Selected = if ($args.Count -gt 0) { $args } else { $All }
 
 # docker build writes its progress to stderr. Windows PowerShell 5.1 turns stderr lines into errors when the output is
@@ -43,6 +43,10 @@ foreach ($name in $Selected) {
         'mediportal' {
             Write-Host "==> medicore-mediportal:$Tag"
             $code = Invoke-DockerBuild @('-f', 'infrastructure/mediportal/Dockerfile', '-t', "medicore-mediportal:$Tag", 'MediPortal')
+        }
+        'images' {
+            Write-Host "==> medicore-images:$Tag"
+            $code = Invoke-DockerBuild @('-f', 'infrastructure/images/Dockerfile', '-t', "medicore-images:$Tag", 'services/images')
         }
         default {
             throw "Unknown image '$name'. Choose from: $($All -join ', ')"

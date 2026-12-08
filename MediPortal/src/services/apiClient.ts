@@ -71,6 +71,16 @@ export async function apiGet<T>(path: string, options: ApiRequestOptions = {}): 
   return (await response.json()) as T
 }
 
+/** Reads a binary resource (e.g. image bytes) with the same credentials and errors as apiGet. */
+export async function apiGetBlob(path: string, options: ApiRequestOptions = {}): Promise<Blob> {
+  const url = `${API_BASE_URL}${path}`
+  const response = await fetch(url, { method: 'GET', credentials: 'include', signal: options.signal })
+  if (!response.ok) {
+    throw await apiError(response, url)
+  }
+  return response.blob()
+}
+
 /** Sends JSON and preserves the same HTTP and network errors as apiGet. */
 export function apiPost<T>(path: string, body: unknown, options: ApiRequestOptions = {}): Promise<T> {
   return sendJson<T>('POST', path, body, options)
@@ -79,6 +89,28 @@ export function apiPost<T>(path: string, body: unknown, options: ApiRequestOptio
 /** Partially updates a resource with JSON; same errors as apiPost. */
 export function apiPatch<T>(path: string, body: unknown, options: ApiRequestOptions = {}): Promise<T> {
   return sendJson<T>('PATCH', path, body, options)
+}
+
+/**
+ * Sends a multipart form (a file upload) and preserves the same HTTP and network errors as apiPost. No Content-Type is
+ * set: fetch sets multipart/form-data with the boundary itself. There is no upload progress with fetch, so callers
+ * show a pending state until the answer arrives.
+ */
+export async function apiPostForm<T>(path: string, form: FormData, options: ApiRequestOptions = {}): Promise<T> {
+  const url = `${API_BASE_URL}${path}`
+  const headers = Object.fromEntries(Object.entries(options.headers ?? {})
+    .filter(([name]) => name.toLowerCase() !== 'content-type'))
+  const response = await fetch(url, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { ...headers, Accept: 'application/json' },
+    body: form,
+    signal: options.signal,
+  })
+  if (!response.ok) {
+    throw await apiError(response, url)
+  }
+  return (await response.json()) as T
 }
 
 async function sendJson<T>(method: 'POST' | 'PATCH', path: string, body: unknown, options: ApiRequestOptions): Promise<T> {

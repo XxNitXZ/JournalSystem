@@ -32,6 +32,7 @@ explains how it was checked.
 | Observation, Condition, Encounter | HAPI FHIR | KTH server | implemented (read, create, search by patient); Encounters created and listed through MediCore since US-05.05 (`/api/patients/{id}/encounters`, `/api/patients/me/encounters`), Conditions (diagnoses) since US-05.02 (`/api/patients/{id}/conditions`, `/api/patients/me/conditions`); never copied to PostgreSQL |
 | Clinical notes (DocumentReference) | HAPI FHIR | KTH server | implemented (US-05.01): created and listed through MediCore (`/api/patients/{id}/notes`, `/api/patients/me/notes`); note text and metadata only in HAPI FHIR, never copied to PostgreSQL |
 | Organization, Location | HAPI FHIR | KTH server | implemented (read, create, update) |
+| Patient images (uploaded PNG/JPEG) | PostgreSQL, Images service | table `images.images`: the image bytes, the FHIR Patient logical ID (reference only), content type, uploading account ID, time; `original_id` on annotated copies (the original's id; NULL on originals) | implemented: upload (`POST /api/images`, NIT-341, NIT-342), listing and retrieval (`GET /api/images?patientId=`, `GET /api/images/{id}`, NIT-344; DOCTOR/STAFF any patient, PATIENT only the linked record); annotated copies (`POST /api/images/{id}/annotated`, NIT-348, DOCTOR only): a new PNG row with the original's patient, the original never changed |
 | Login | browser cookie | signed JWT `medicore_token` (account id, e-mail, role, names, linked FHIR ids); nothing stored on the server | implemented (NIT-327) |
 
 ## PostgreSQL (implemented)
@@ -196,6 +197,7 @@ Rules (enforced by migration V3, `AccountFhirIdentityService` and, for approvals
 | Patient profile (US-04.02) | implemented: `GET /api/patients/{id}` (DOCTOR, STAFF) and MediPortal `/patients/{id}`; read directly from HAPI FHIR on every request, never stored or cached (see the limitations in [fhir/README.md](fhir/README.md#patient-profile-us-0402)) |
 | Patient search | implemented: `POST /api/patients/search` (DOCTOR, STAFF) and the search on the doctor and staff dashboards; only Patients known to MediCore (registry or account link) (Lab 1 monolith; in Lab 2 replaced by the Search service, `POST /api/search/patients`, EPIC-05) |
 | Import existing patient | implemented: `POST /api/patients/import/search` (bounded, read-only discovery on the whole FHIR server) and `POST /api/patients/import` (DOCTOR, STAFF), MediPortal `/patients/import`; reference import into `registered_patients` only, no FHIR write, no demographics in PostgreSQL |
+| Patient images (US-04.01) | implemented: `POST /api/images` (DOCTOR, STAFF), Images service (Node.js); PNG/JPEG checked by content, at most 10 MiB, only for Patients known to MediCore (Clinical C6); bytes in `images.images` (PostgreSQL, schema `images`, user `images_svc`), not in FHIR. Listing and retrieval since US-04.02 (`GET /api/images?patientId=`, `GET /api/images/{id}`), gallery and upload in MediPortal (patient profile; read-only on *My Medical Record*). Annotation since US-04.03: a DOCTOR saves an annotated copy as a new image; nothing is edited or deleted |
 | Other REST endpoints or UI for clinical data (Observation, Condition, Organization, Location) | **not implemented** (`medicalrecord/repository` and `patient/repository` contain only `.gitkeep`) |
 | Messaging | **not implemented** (`messaging` packages contain only `.gitkeep`; no tables) |
 | Self-service account linking, search for Organization or Location, Observation/Condition linked to an Encounter | not implemented |
@@ -212,6 +214,10 @@ Rules (enforced by migration V3, `AccountFhirIdentityService` and, for approvals
   to this document with owner and purpose. References to FHIR resources must
   be logical IDs, not copies.
 - Change the schema only with new Flyway migrations; never edit applied ones.
+- **Exception, decided for US-04.01:** patient images are stored as bytes in PostgreSQL (`images.images`), not in
+  FHIR (no Binary or Media resources). The row points to the Patient by its logical FHIR ID only; no demographics are
+  copied. The Images service changes its schema only with its own numbered migrations
+  (`services/images/migrations`), never editing applied ones (a checksum guards them).
 
 ## How this was verified
 

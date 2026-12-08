@@ -8,7 +8,7 @@ REPO="$(cd "$K8S_DIR/.." && pwd)"
 CLUSTER_NAME=medicore
 CONTEXT="kind-$CLUSTER_NAME"   # every kubectl call names it, so another cluster can never be changed by accident
 NAMESPACE=medicore
-SERVICES=(identity clinical messaging search mediportal)
+SERVICES=(identity clinical messaging search images mediportal)
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -51,11 +51,21 @@ confirm_destructive() {
   [ "$answer" = "$word" ] || die "Not confirmed. Nothing was changed."
 }
 
-# Waits until Postgres and every Deployment of the platform are rolled out (pods Running and Ready).
+# Creates the Images service's schema and user (NIT-342) in a database that already has data, or only sets that
+# user's password again: provision-images.sql is idempotent and never touches other schemas, users or data. A fresh
+# Postgres has already run it from 10-init-schemas.sh. The password is read from the pod's environment.
+provision_database() {
+  step "Provision database (images schema)" "See: kubectl -n medicore logs postgres-0" \
+    kc -n "$NAMESPACE" exec postgres-0 -c postgres -- sh -c \
+    'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /medicore-init/provision-images.sql'
+}
+
+# Waits until Postgres is rolled out, provisions it, then waits for every Deployment (pods Running and Ready).
 wait_platform() {
   local timeout="${1:-600}" name
   step "PostgreSQL ready" "See: kubectl -n medicore describe pod postgres-0 ; kubectl -n medicore logs postgres-0" \
     kc -n "$NAMESPACE" rollout status statefulset/postgres --timeout="${timeout}s"
+  provision_database
   for name in "${SERVICES[@]}"; do
     step "$name ready" "See: kubectl -n medicore describe pods -l app=$name ; kubectl -n medicore logs deploy/$name" \
       kc -n "$NAMESPACE" rollout status "deployment/$name" --timeout="${timeout}s"

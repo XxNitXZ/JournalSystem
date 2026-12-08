@@ -1,4 +1,4 @@
-// NIT-367: logs in again with the synthetic accounts that verify-platform.mjs created and checks that the accounts,
+// NIT-367: logs in again with the synthetic accounts that `verify-platform.mjs --keep` kept and checks that the accounts,
 // the message thread and the journal access request are still there. Run it after deleting pods, restarting the
 // node or scaling, to prove that the data persisted and the platform recovered.
 //
