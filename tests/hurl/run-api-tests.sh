@@ -51,6 +51,18 @@ for role in DOCTOR STAFF PATIENT PATIENT2; do
   done
 done
 
+# A fresh synthetic patient account per run, for the journal-access scenario (NIT-373): a patient whose access can go
+# from requested to approved. Random birth date (1940-1999) and last four digits; MediCore checks only that the first
+# eight digits are a real date. The password is a secret like the others.
+year=$((1940 + RANDOM % 60)); month=$(printf %02d $((1 + RANDOM % 12))); day=$(printf %02d $((1 + RANDOM % 28)))
+last4=$(printf %04d $((RANDOM % 10000)))
+export HURL_VARIABLE_scenario_birth_date="$year-$month-$day"
+export HURL_VARIABLE_scenario_personnummer="$year$month$day$last4"
+export HURL_VARIABLE_scenario_personnummer_fhir="$year$month$day-$last4"
+export HURL_VARIABLE_scenario_email="hurl-$(date +%s)-$RANDOM@example.test"
+HURL_SECRET_scenario_password="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+export HURL_SECRET_scenario_password
+
 # An image just over the Images service's 10 MiB limit, for the 413 test. Generated, so it is never committed.
 mkdir -p "$HERE/.generated"
 head -c $((10 * 1024 * 1024 + 1)) /dev/zero > "$HERE/.generated/too-large.png"

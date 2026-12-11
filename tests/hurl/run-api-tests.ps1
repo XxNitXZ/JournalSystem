@@ -57,6 +57,18 @@ foreach ($role in 'DOCTOR', 'STAFF', 'PATIENT', 'PATIENT2') {
     }
 }
 
+# A fresh synthetic patient account per run, for the journal-access scenario (NIT-373): a patient whose access can go
+# from requested to approved. Random birth date (1940-1999) and last four digits; MediCore checks only that the first
+# eight digits are a real date. The password is a secret like the others.
+$birth = (Get-Date -Year (Get-Random -Minimum 1940 -Maximum 2000) -Month (Get-Random -Minimum 1 -Maximum 13) -Day (Get-Random -Minimum 1 -Maximum 29))
+$inv = [Globalization.CultureInfo]::InvariantCulture   # Gregorian digits whatever the machine's locale
+$last4 = '{0:D4}' -f (Get-Random -Minimum 0 -Maximum 10000)
+$env:HURL_VARIABLE_scenario_birth_date = $birth.ToString('yyyy-MM-dd', $inv)
+$env:HURL_VARIABLE_scenario_personnummer = $birth.ToString('yyyyMMdd', $inv) + $last4
+$env:HURL_VARIABLE_scenario_personnummer_fhir = $birth.ToString('yyyyMMdd', $inv) + '-' + $last4
+$env:HURL_VARIABLE_scenario_email = "hurl-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())-$(Get-Random -Maximum 32768)@example.test"
+$env:HURL_SECRET_scenario_password = [guid]::NewGuid().ToString('N')
+
 # An image just over the Images service's 10 MiB limit, for the 413 test. Generated, so it is never committed.
 $Generated = Join-Path $Here '.generated'
 New-Item -ItemType Directory -Force -Path $Generated | Out-Null

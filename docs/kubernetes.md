@@ -68,6 +68,7 @@ All `kubectl` calls use the context `kind-medicore`, so another cluster in your 
 | See what runs | `kubectl -n medicore get pods,svc,ingress` |
 | Open the cluster's database | `kubectl -n medicore exec -it postgres-0 -- psql -U medinexus -d medinexus_db` |
 | Scale a service | `kubectl -n medicore scale deployment/identity --replicas=3` (back with `--replicas=1`; `deploy` also resets it to the file's value) |
+| Run the API tests (EPIC-06) | `.\tests\hurl\run-api-tests.ps1` / `bash tests/hurl/run-api-tests.sh` (§12) |
 
 Use `kubectl config use-context kind-medicore` once, or add `--context kind-medicore` to every command.
 
@@ -294,3 +295,33 @@ saved PNG's pixels, the badge after a reload, the explicit lower-resolution save
 annotation controls for STAFF and PATIENT. Each script deletes the annotated copies before their originals. The
 read-only database fingerprint (accounts, journal requests, messages, registry, images, migration ledger) was
 identical before and after the whole run.
+
+## 12. API tests (Hurl, EPIC-06)
+
+A second test suite, separate from §10: [Hurl](https://hurl.dev) files that call the REST APIs through the Ingress the
+way a client does. Its README is [tests/hurl/README.md](../tests/hurl/README.md). Run it after `deploy` (or
+`redeploy`) with the test data loaded:
+
+```bash
+bash tests/hurl/run-api-tests.sh                 # everything (~1–1.5 min)
+bash tests/hurl/run-api-tests.sh scenarios       # one or more folders
+.\tests\hurl\run-api-tests.ps1                    # Windows
+```
+
+| Folder | What it checks |
+|---|---|
+| `identity/`, `clinical/`, `messaging/`, `images/`, `search/` (US-06.01) | Each service's main endpoints: happy paths with key JSON fields, 401 without a cookie, 403 for the wrong role, 400 for invalid input; bad image type (400) and size (413), empty search query (400), unknown FHIR id (404). |
+| `scenarios/` (US-06.02) | Multi-step stories across services: import a patient → encounter + diagnosis in the journal; upload → annotate → the patient views, another patient gets 403; request journal access → a doctor approves (staff 403) → journal → message and reply; a doctor's patients and day. |
+
+- **Accounts.** The demo users (doctor, staff, patient, patient2) come from `MEDICORE_*` environment variables or are
+  asked for; the journal-access scenario registers a throwaway patient per run. Passwords are Hurl secrets, shown as
+  `***`.
+- **Writes.** Unlike §10, this suite leaves data behind: records, messages and images on the demo patient (marked
+  "Hurl test"), and per run new synthetic Patients on the KTH HAPI server, their MediCore registry entries and one
+  throwaway account. `bash k8s/reset.sh --data` followed by `bash k8s/load-test-data.sh` clears the cluster's side.
+- **Evidence.** Exit code 0 when every file passed (4 when an assertion failed); the HTML report with every request
+  and response is written to `tests/hurl/report/index.html` (not committed).
+- **Timing.** HAPI FHIR answers a repeated search from its cache for up to ~60 s, so the checks that a new encounter is
+  listed retry until it is; `clinical/doctor-record.hurl` therefore takes about a minute.
+
+**Verified (2026-12-11)** on macOS against the kind cluster: all 9 service files and all 4 scenario files passed.
