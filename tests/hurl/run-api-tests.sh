@@ -8,6 +8,7 @@
 #   MEDICORE_DOCTOR_EMAIL   MEDICORE_DOCTOR_PASSWORD
 #   MEDICORE_STAFF_EMAIL    MEDICORE_STAFF_PASSWORD
 #   MEDICORE_PATIENT_EMAIL  MEDICORE_PATIENT_PASSWORD
+#   MEDICORE_PATIENT2_EMAIL MEDICORE_PATIENT2_PASSWORD   (a second linked patient, for "other patient" checks)
 # Missing ones are asked for. They reach Hurl as secrets (HURL_SECRET_*), so Hurl masks them as *** in its output and
 # in the HTML report, and they never appear on the command line. The report is written to tests/hurl/report/.
 set -euo pipefail
@@ -34,7 +35,7 @@ for folder in "${SELECTED[@]}"; do
 done
 [ ${#FILES[@]} -gt 0 ] || die "No .hurl files in: ${SELECTED[*]}"
 
-for role in DOCTOR STAFF PATIENT; do
+for role in DOCTOR STAFF PATIENT PATIENT2; do
   for field in EMAIL PASSWORD; do
     var="MEDICORE_${role}_${field}"
     value="${!var:-}"

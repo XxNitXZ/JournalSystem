@@ -8,6 +8,7 @@
 #   MEDICORE_DOCTOR_EMAIL   MEDICORE_DOCTOR_PASSWORD
 #   MEDICORE_STAFF_EMAIL    MEDICORE_STAFF_PASSWORD
 #   MEDICORE_PATIENT_EMAIL  MEDICORE_PATIENT_PASSWORD
+#   MEDICORE_PATIENT2_EMAIL MEDICORE_PATIENT2_PASSWORD   (a second linked patient, for "other patient" checks)
 # Missing ones are asked for. They reach Hurl as secrets (HURL_SECRET_*), so Hurl masks them as *** in its output and
 # in the HTML report, and they never appear on the command line. The report is written to tests\hurl\report\.
 
@@ -38,7 +39,7 @@ foreach ($folder in $Selected) {
 }
 if ($Files.Count -eq 0) { throw "No .hurl files in: $($Selected -join ' ')" }
 
-foreach ($role in 'DOCTOR', 'STAFF', 'PATIENT') {
+foreach ($role in 'DOCTOR', 'STAFF', 'PATIENT', 'PATIENT2') {
     foreach ($field in 'EMAIL', 'PASSWORD') {
         $var = "MEDICORE_${role}_${field}"
         $value = [Environment]::GetEnvironmentVariable($var)

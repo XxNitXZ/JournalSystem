@@ -21,8 +21,8 @@ bash tests/hurl/run-api-tests.sh search            # one folder
 .\tests\hurl\run-api-tests.ps1                     # Windows
 ```
 
-The test users are read from `MEDICORE_{DOCTOR,STAFF,PATIENT}_{EMAIL,PASSWORD}`; any that are missing are asked for.
-To avoid typing them, put them in your own uncommitted `.env.local` (loaded by direnv). They are passed to Hurl as
+The test users are read from `MEDICORE_{DOCTOR,STAFF,PATIENT,PATIENT2}_{EMAIL,PASSWORD}`; any that are missing are
+asked for. PATIENT2 is a second patient with their own linked journal (e.g. patient2@email.com). To avoid typing them, put them in your own uncommitted `.env.local` (loaded by direnv). They are passed to Hurl as
 secrets, so they show as `***` in the output and the report. The values are placed inside JSON strings as they are,
 so a test password must not contain `"` or `\`.
 
