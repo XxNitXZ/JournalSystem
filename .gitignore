@@ -92,3 +92,4 @@ test-results/
 !.gitkeep
 ### Hurl API test reports (NIT-368) ###
 tests/hurl/report/
+tests/hurl/.generated/

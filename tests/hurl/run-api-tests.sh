@@ -50,9 +50,13 @@ for role in DOCTOR STAFF PATIENT; do
   done
 done
 
+# An image just over the Images service's 10 MiB limit, for the 413 test. Generated, so it is never committed.
+mkdir -p "$HERE/.generated"
+head -c $((10 * 1024 * 1024 + 1)) /dev/zero > "$HERE/.generated/too-large.png"
+
 rm -rf "$REPORT"
 echo "==> Running ${#FILES[@]} Hurl file(s) against $BASE_URL"
 status=0
-hurl --test --variables-file "$ENV_FILE" --report-html "$REPORT" "${FILES[@]}" || status=$?
+hurl --test --variables-file "$ENV_FILE" --file-root "$HERE" --report-html "$REPORT" "${FILES[@]}" || status=$?
 echo "==> HTML report: $REPORT/index.html"
 exit "$status"

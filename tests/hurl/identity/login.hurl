@@ -18,3 +18,10 @@ HTTP 200
 [Asserts]
 jsonpath "$.role" == "DOCTOR"
 jsonpath "$.id" isInteger
+
+# Logout clears the cookie: the next call is signed out.
+POST {{base_url}}/api/auth/logout
+HTTP 204
+
+GET {{base_url}}/api/auth/me
+HTTP 401

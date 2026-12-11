@@ -56,9 +56,14 @@ foreach ($role in 'DOCTOR', 'STAFF', 'PATIENT') {
     }
 }
 
+# An image just over the Images service's 10 MiB limit, for the 413 test. Generated, so it is never committed.
+$Generated = Join-Path $Here '.generated'
+New-Item -ItemType Directory -Force -Path $Generated | Out-Null
+[IO.File]::WriteAllBytes((Join-Path $Generated 'too-large.png'), (New-Object byte[] (10MB + 1)))
+
 if (Test-Path $Report) { Remove-Item -Recurse -Force $Report }
 Write-Host "==> Running $($Files.Count) Hurl file(s) against $BaseUrl"
-& hurl --test --variables-file $EnvFile --report-html $Report @Files
+& hurl --test --variables-file $EnvFile --file-root $Here --report-html $Report @Files
 $status = $LASTEXITCODE
 Write-Host "==> HTML report: $(Join-Path $Report 'index.html')"
 exit $status

@@ -27,3 +27,15 @@ secrets, so they show as `***` in the output and the report. The values are plac
 so a test password must not contain `"` or `\`.
 
 The HTML report (the test evidence) is written to `tests/hurl/report/index.html`, which is not committed.
+
+## What the service tests expect (NIT-369)
+
+- The test data is loaded, the patient account is linked to a FHIR patient with approved journal access, and that
+  patient is one of the doctor account's patients.
+- Each run **writes** to that demo patient: an encounter, a note, a diagnosis and an observation (clinical), a message
+  and a reply (messaging), and two small images (images). Texts are marked `Hurl test`. `bash k8s/reset.sh --data`
+  followed by `bash k8s/load-test-data.sh` removes them.
+- `clinical/doctor-record.hurl` can take about a minute: HAPI FHIR answers a repeated search from its cache for up to
+  ~60 s, so the "new item is listed" checks retry until it shows up.
+- Image fixtures are in `images/fixtures/`; the runner generates the over-10-MiB file into `.generated/` (not committed).
+  File paths in `.hurl` files are relative to `tests/hurl/` (`--file-root`).
