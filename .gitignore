@@ -90,3 +90,5 @@ test-results/
 
 ### Keep Empty Directories ###
 !.gitkeep
+### Hurl API test reports (NIT-368) ###
+tests/hurl/report/
