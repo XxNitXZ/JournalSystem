@@ -70,9 +70,9 @@ class RegistrationControllerTest {
     @Autowired
     private JwtDecoder decoder;
 
-    @ParameterizedTest
-    @EnumSource(Role.class)
-    void createsSelectedRoleAndExposesOnlyResponseFields(Role role) throws Exception {
+    @Test
+    void createsAPatientAndExposesOnlyResponseFields() throws Exception {
+        Role role = Role.PATIENT;
         UserDto user = new UserDto(42L, "patient@example.com", role, "Anna", "Testsson");
         when(registrationService.register("patient@example.com", "a secure password", role, "Anna", "Testsson", "182003151236", null))
                 .thenReturn(user);
@@ -121,18 +121,23 @@ class RegistrationControllerTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", ",\"role\":null"})
-    void missingRoleReturnsBadRequestThroughServiceValidation(String roleField) throws Exception {
-        when(registrationService.register("patient@example.com", "a secure password", null, "Anna", "Testsson", "182003151236", null))
-                .thenThrow(new IllegalArgumentException("A role is required"));
+    void aMissingRoleMeansPatient(String roleField) throws Exception {
+        when(registrationService.register("patient@example.com", "a secure password", Role.PATIENT, "Anna", "Testsson", "182003151236", null))
+                .thenReturn(new UserDto(42L, "patient@example.com", Role.PATIENT, "Anna", "Testsson"));
 
-        mockMvc.perform(post("/api/auth/register").with(csrf())
+        mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"email":"patient@example.com","password":"a secure password","givenName":"Anna","familyName":"Testsson","personnummer":"182003151236"%s}
                                 """.formatted(roleField)))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isCreated());
+    }
 
-        verify(registrationService).register("patient@example.com", "a secure password", null, "Anna", "Testsson", "182003151236", null);
+    @ParameterizedTest
+    @EnumSource(value = Role.class, names = "PATIENT", mode = EnumSource.Mode.EXCLUDE)
+    void nobodyCanRegisterAsAClinician(Role role) throws Exception {
+        mockMvc.perform(register(body(role))).andExpect(status().isBadRequest()).andExpect(genericError());
+        verifyNoInteractions(registrationService);
     }
 
     @ParameterizedTest
@@ -162,8 +167,6 @@ class RegistrationControllerTest {
                 .andExpect(genericError());
     }
 
-    // --- Automatic sign-in after registration (PATIENT only) ---
-
     private static final String PASSWORD = "a secure password";
 
     private static String body(Role role) {
@@ -177,99 +180,22 @@ class RegistrationControllerTest {
     }
 
     @Test
-    void patientRegistrationSignsTheNewUserInWithTheSameCookieAsLogin() throws Exception {
-        UserDto user = new UserDto(42L, "new@example.com", Role.PATIENT, "Anna", "Testsson");
-        when(registrationService.register("new@example.com", PASSWORD, Role.PATIENT, "Anna", "Testsson", "182003151236", null)).thenReturn(user);
-        when(authenticationService.authenticate("new@example.com", PASSWORD)).thenReturn(user);
-        when(users.findById(42L)).thenReturn(Optional.of(account(42L, "new@example.com", Role.PATIENT, "Anna", "Testsson")));
+    void registeringSignsNobodyIn() throws Exception {
+        when(registrationService.register("new@example.com", PASSWORD, Role.PATIENT, "Anna", "Testsson", "182003151236", null))
+                .thenReturn(new UserDto(42L, "new@example.com", Role.PATIENT, "Anna", "Testsson"));
+        MvcResult result = mockMvc.perform(register(body(Role.PATIENT))).andExpect(status().isCreated()).andReturn();
 
-        MvcResult result = mockMvc.perform(register(body(Role.PATIENT)))
-                .andExpect(status().isCreated())
-                .andExpect(content().json("""
-                        {"id":42,"email":"new@example.com","role":"PATIENT","givenName":"Anna","familyName":"Testsson"}
-                        """, JsonCompareMode.STRICT))
-                .andReturn();
-
-        Jwt token = decoder.decode(tokenCookie(result).getValue());
-        assertThat(token.getSubject()).isEqualTo("42");
-        assertThat(token.getClaimAsString("role")).isEqualTo("PATIENT");
+        assertThat(tokenCookie(result)).isNull();
         assertThat(result.getRequest().getSession(false)).as("no HTTP session").isNull();
-        mockMvc.perform(get("/api/auth/me").cookie(tokenCookie(result)))
-                .andExpect(status().isOk())
-                .andExpect(content().json("""
-                        {"id":42,"email":"new@example.com","role":"PATIENT","givenName":"Anna","familyName":"Testsson"}
-                        """, JsonCompareMode.STRICT));
-        verify(authenticationService).authenticate("new@example.com", PASSWORD);
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = Role.class, names = {"DOCTOR", "STAFF"})
-    void clinicalRolesAreCreatedButNeverSignedInAutomatically(Role role) throws Exception {
-        when(registrationService.register("new@example.com", PASSWORD, role, "Anna", "Testsson", "182003151236", null))
-                .thenReturn(new UserDto(43L, "new@example.com", role));
-        MvcResult result = mockMvc.perform(register(body(role))).andExpect(status().isCreated()).andReturn();
-
-        assertThat(tokenCookie(result)).isNull();
         verifyNoInteractions(authenticationService);
     }
 
     @Test
-    void failedRegistrationsNeverSignAnybodyIn() throws Exception {
-        // Even when the submitted credentials belong to an existing account.
-        when(authenticationService.authenticate("new@example.com", PASSWORD))
-                .thenReturn(new UserDto(7L, "new@example.com", Role.PATIENT));
-        when(registrationService.register("new@example.com", PASSWORD, Role.PATIENT, "Anna", "Testsson", "182003151236", null))
-                .thenThrow(new DuplicateKeyException("Email is already registered"))
-                .thenThrow(new IllegalArgumentException("Invalid registration data"));
-        assertThat(tokenCookie(mockMvc.perform(register(body(Role.PATIENT))).andExpect(status().isConflict())
-                .andReturn())).isNull();
-        assertThat(tokenCookie(mockMvc.perform(register(body(Role.PATIENT))).andExpect(status().isBadRequest())
-                .andReturn())).isNull();
-        assertThat(tokenCookie(mockMvc.perform(register("{invalid")).andExpect(status().isBadRequest())
-                .andReturn())).isNull();
-        verify(authenticationService, never()).authenticate(any(), any());
-    }
-
-    @Test
-    void aFailedAutomaticSignInStillReportsTheCreatedAccountWithoutACookie(CapturedOutput output) throws Exception {
-        when(registrationService.register("new@example.com", PASSWORD, Role.PATIENT, "Anna", "Testsson", "182003151236", null))
-                .thenReturn(new UserDto(42L, "new@example.com", Role.PATIENT, "Anna", "Testsson"));
-        when(authenticationService.authenticate("new@example.com", PASSWORD))
-                .thenThrow(new IllegalArgumentException("Invalid email or password"));
-        MvcResult result = mockMvc.perform(register(body(Role.PATIENT))).andExpect(status().isCreated()).andReturn();
-
-        assertThat(tokenCookie(result)).isNull();
-        assertThat(output.getAll()).contains("Automatic sign-in after registration failed: accountId=42");
-        assertThat(output.getAll().contains(PASSWORD)).as("log contains the password").isFalse();
-        assertThat(output.getAll().contains("new@example.com")).as("log contains the e-mail").isFalse();
-    }
-
-    @Test
-    void aTokenForAnotherAccountIsNeverIssued() throws Exception {
-        when(registrationService.register("new@example.com", PASSWORD, Role.PATIENT, "Anna", "Testsson", "182003151236", null))
-                .thenReturn(new UserDto(42L, "new@example.com", Role.PATIENT, "Anna", "Testsson"));
-        when(authenticationService.authenticate("new@example.com", PASSWORD))
-                .thenReturn(new UserDto(99L, "new@example.com", Role.PATIENT));
-        MvcResult result = mockMvc.perform(register(body(Role.PATIENT))).andExpect(status().isCreated()).andReturn();
-
-        assertThat(tokenCookie(result)).isNull();
-        verify(users, never()).findById(any());
-    }
-
-    @Test
-    void anAlreadySignedInCallerKeepsItsOwnCookie() throws Exception {
-        UserDto staff = new UserDto(5L, "staff@example.com", Role.STAFF);
-        when(registrationService.register("new@example.com", PASSWORD, Role.PATIENT, "Anna", "Testsson", "182003151236", null))
-                .thenReturn(new UserDto(42L, "new@example.com", Role.PATIENT, "Anna", "Testsson"));
-
-        MvcResult result = mockMvc.perform(post("/api/auth/register")
-                        .with(authentication(UsernamePasswordAuthenticationToken.authenticated(staff, null,
-                                List.of(new SimpleGrantedAuthority("ROLE_STAFF")))))
-                        .contentType(MediaType.APPLICATION_JSON).content(body(Role.PATIENT)))
-                .andExpect(status().isCreated()).andReturn();
-
-        assertThat(tokenCookie(result)).isNull();
-        verifyNoInteractions(authenticationService);
+    void anUnreachableKeycloakIs503() throws Exception {
+        when(registrationService.register(any(), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"));
+        mockMvc.perform(register(body(Role.PATIENT))).andExpect(status().isServiceUnavailable())
+                .andExpect(genericError());
     }
 
     @Test
@@ -285,22 +211,22 @@ class RegistrationControllerTest {
 
     @Test
     void thePersonnummerIsPassedToTheServiceAndNotEchoed() throws Exception {
-        when(registrationService.register("new@example.com", PASSWORD, Role.DOCTOR, "Anna", "Testsson", "182003151236", null))
-                .thenReturn(new UserDto(43L, "new@example.com", Role.DOCTOR, "Anna", "Testsson"));
-        mockMvc.perform(register(body(Role.DOCTOR)))
+        when(registrationService.register("new@example.com", PASSWORD, Role.PATIENT, "Anna", "Testsson", "182003151236", null))
+                .thenReturn(new UserDto(43L, "new@example.com", Role.PATIENT, "Anna", "Testsson"));
+        mockMvc.perform(register(body(Role.PATIENT)))
                 .andExpect(status().isCreated())
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("182003151236"))));
     }
 
     @Test
     void theOptionalPhoneNumberIsPassedToTheServiceAndNotEchoed() throws Exception {
-        when(registrationService.register("new@example.com", PASSWORD, Role.STAFF, "Anna", "Testsson", "182003151236",
-                "+46 70 123 45 67")).thenReturn(new UserDto(44L, "new@example.com", Role.STAFF, "Anna", "Testsson"));
-        mockMvc.perform(register(body(Role.STAFF).replace("}",
+        when(registrationService.register("new@example.com", PASSWORD, Role.PATIENT, "Anna", "Testsson", "182003151236",
+                "+46 70 123 45 67")).thenReturn(new UserDto(44L, "new@example.com", Role.PATIENT, "Anna", "Testsson"));
+        mockMvc.perform(register(body(Role.PATIENT).replace("}",
                         ",\"phoneNumber\":\"+46 70 123 45 67\"}")))
                 .andExpect(status().isCreated())
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("70 123"))));
-        verify(registrationService).register("new@example.com", PASSWORD, Role.STAFF, "Anna", "Testsson",
+        verify(registrationService).register("new@example.com", PASSWORD, Role.PATIENT, "Anna", "Testsson",
                 "182003151236", "+46 70 123 45 67");
     }
 

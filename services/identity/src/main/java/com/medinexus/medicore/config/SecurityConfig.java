@@ -103,10 +103,9 @@ public class SecurityConfig {
                         // Service-to-service endpoints (EPIC-02); never reachable with a user token.
                         .requestMatchers("/internal/**").hasRole("SERVICE")
                         .requestMatchers(HttpMethod.GET, "/api/auth/me").hasAnyRole(USER_ROLES)
-                        // The signed-in user's own account: read, change e-mail/phone, change password.
+                        // The signed-in user's own account: read, change e-mail/phone. The password is changed in Keycloak.
                         .requestMatchers(HttpMethod.GET, "/api/auth/profile").hasAnyRole(USER_ROLES)
                         .requestMatchers(HttpMethod.PATCH, "/api/auth/profile").hasAnyRole(USER_ROLES)
-                        .requestMatchers(HttpMethod.POST, "/api/auth/password").hasAnyRole(USER_ROLES)
                         // Journal access: PATIENT status and own request; DOCTOR review (list, count, details,
                         // decisions).
                         .requestMatchers(HttpMethod.GET, "/api/journal-access/me").hasRole("PATIENT")

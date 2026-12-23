@@ -16,7 +16,7 @@ test('journal access and own record API calls', async (context) => {
         const call = { method: String(options?.method), url: String(url), headers: options?.headers as Record<string, string>,
           body: options?.body as string | undefined }
         calls.push(call)
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         return new Response(JSON.stringify(body))
       }
       return calls

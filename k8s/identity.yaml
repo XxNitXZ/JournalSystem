@@ -1,4 +1,4 @@
-# Identity: accounts, login (issues the JWT cookie), journal access (US-02.01).
+# Identity: accounts (and their Keycloak users), the old login (until NIT-1021), journal access (US-02.01).
 #
 # The Deployment keeps one pod running from the template below and replaces it if it dies. The Service gives that pod
 # the stable in-cluster address http://identity:8080, used by the Ingress, Clinical and Messaging.
@@ -41,7 +41,7 @@ spec:
           ports:
             - name: http
               containerPort: 8080
-          # DB_URL, CLINICAL_URL, … from the ConfigMap; only Identity's own password and the JWT key from the Secret.
+          # DB_URL, CLINICAL_URL, … from the ConfigMap; only Identity's own password and keys from the Secret.
           envFrom:
             - configMapRef:
                 name: medicore-config
@@ -52,6 +52,10 @@ spec:
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef: { name: medicore-secrets, key: JWT_SECRET }
+            # Its own login at Keycloak, to create and update users (NIT-1002).
+            - name: KEYCLOAK_IDENTITY_SECRET
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: KEYCLOAK_IDENTITY_SECRET }
           # Requests are what the scheduler reserves; the memory limit is the hard ceiling (above it: OOMKilled). The
           # JVM sizes its heap to 75 % of the limit (-XX:MaxRAMPercentage in the image). No CPU limit: it would throttle
           # the JVM, mostly at startup.

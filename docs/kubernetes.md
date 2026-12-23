@@ -138,7 +138,8 @@ Use `kubectl config use-context kind-medicore` once, or add `--context kind-medi
 ## 9. Secrets
 
 `k8s/secrets.env` (gitignored) holds the PostgreSQL owner password, one password per service user (identity, clinical,
-messaging, images, keycloak), Keycloak's administrator password and the JWT key. kustomize turns it into the Secret `medicore-secrets`; each pod receives only its
+messaging, images, keycloak), Keycloak's administrator password, the secret of Identity's login at Keycloak and the JWT
+key. kustomize turns it into the Secret `medicore-secrets`; each pod receives only its
 own keys. The file is created by the first `deploy` and must not be replaced while the cluster's database exists;
 later `deploy` runs only add keys that are missing (`IMAGES_DB_PASSWORD` was added this way in NIT-342), and
 `provision-images.sql` or `provision-keycloak.sql` then creates the matching database user. A changed Secret gives it a new generated name, so
@@ -153,7 +154,7 @@ http://localhost. They are the checks used for NIT-363 and NIT-367 and work the 
 
 | Script | What it checks | Writes |
 |---|---|---|
-| `verify-platform.mjs` | Ingress routes (Contour/Envoy) and that `/internal` and `/actuator` are not exposed; MediPortal; registration, login, JWT cookie, expired/tampered/service tokens, role checks; journal access request (Identity ↔ Clinical); Clinical reading from the FHIR server; Search (route, 401/403/400, a patient search over the registry and a practitioner search via FHIR, the old Clinical search gone); messaging. | 4 new synthetic accounts, one journal access request and one message thread per run; deleted at the end, also after a failure or Ctrl+C. `--keep` keeps them as the fixture of the other scripts and MediPortal's browser tests (and deletes the previous fixture); `--cleanup [--dry-run]` deletes the synthetic data of all earlier runs |
+| `verify-platform.mjs` | Ingress routes (Contour/Envoy) and that `/internal` and `/actuator` are not exposed; MediPortal; registration (account and Keycloak user, only as PATIENT), the old login, JWT cookie, expired/tampered/service tokens, role checks; journal access request (Identity ↔ Clinical); Clinical reading from the FHIR server; Search (route, 401/403/400, a patient search over the registry and a practitioner search via FHIR, the old Clinical search gone); messaging. | 4 new synthetic accounts, one journal access request and one message thread per run; deleted at the end, also after a failure or Ctrl+C. `--keep` keeps them as the fixture of the other scripts and MediPortal's browser tests (and deletes the previous fixture); `--cleanup [--dry-run]` deletes the synthetic data of all earlier runs |
 | `verify-data.mjs` | Logs in again with the accounts of the last `verify-platform --keep` run and finds the message thread and the journal access request. Run it after deleting pods, restarting the node or scaling. | nothing |
 | `verify-images.mjs` | The Images service (NIT-868, NIT-310): login at Identity, uploads of PNGs and of baseline and progressive JPEGs (DOCTOR, STAFF) through Envoy and directly on the Service; listing (pages of 2) and download of every image byte for byte through Envoy with the security headers; read access for DOCTOR, STAFF and a PATIENT token linked to the run's patient, 403 for PATIENT tokens linked elsewhere or not at all, 400/404 for bad ids, cursors and limits; a check that the deployed MediPortal contains the gallery; for a FHIR test patient that is not registered and is registered only for the run (FHIR is only read; existing registrations are never used or deleted), 401/403 for missing, expired, forged, wrong-issuer and service tokens and for PATIENT, 400/404/413 for bad input (including JPEGs with damaged compressed data) with nothing stored, health and OpenAPI, no token in the logs, and the SHA-256 and length of every stored image in PostgreSQL. `--recreate-pods` also deletes the Images pod and `postgres-0` and checks the bytes again. Details in §11. | synthetic images and one temporary registry entry of its own; both deleted at the end, also after a failure or Ctrl+C (`--keep` keeps them) |
 | `verify-search.mjs` | Search (EPIC-05) and Search together with Images: for a FHIR test patient that is not registered (one with an Encounter with a Practitioner and a Condition; FHIR is only read), that none of the four Search endpoints returns it before it is registered (Clinical C5) and all of them do afterwards, for DOCTOR and STAFF (name, condition, both, the narrowing filters, a practitioner's patients, a practitioner's encounters on a day); 400 for invalid input, 401 without login, 403 for PATIENT; `/internal/**` (C5, C6) and `/q/*` not reachable through the Ingress; then the DOCTOR uploads an image for the patient Search returned (Images asks Clinical C6), annotates it, and the original (unchanged bytes) and the copy are listed and downloadable, STAFF cannot annotate and an unlinked PATIENT cannot list. | one temporary registry entry and synthetic images of its own; deleted at the end, also after a failure or Ctrl+C |
@@ -200,7 +201,8 @@ node k8s/tests/verify-replicas.mjs --scale 3
 - The external FHIR server is only read: organizations, practitioners and a lookup of a patient ID that does not
   exist. Nothing is created on it.
 - `verify-platform` reads `JWT_SECRET` from `k8s/secrets.env` (or the file named by `MEDICORE_SECRETS_FILE`) to sign
-  an expired and a service token. No script prints a token, a password or a secret.
+  an expired and a service token, and `KEYCLOAK_IDENTITY_SECRET` to check, change and delete the Keycloak users of its
+  synthetic accounts. It gives two of them the role DOCTOR and STAFF itself, because registration doesn't. No script prints a token, a password or a secret.
 - The accounts of the last `--keep` run, with their random password, are kept outside the repository in
   `<temp folder>/medicore-k8s-tests/accounts.json` (`MEDICORE_K8S_TEST_STATE` overrides the path).
 - Cleanup of `verify-platform` (`cleanupSynthetic` in `k8s/tests/common.mjs`) runs in one transaction in
@@ -211,7 +213,8 @@ node k8s/tests/verify-replicas.mjs --scale 3
   that names only counts) if a synthetic account is still referenced by other data: a journal access request of
   another account it reviewed, a message to or from another account, a registered patient it registered, an image it
   uploaded (e.g. after `verify-images --keep`), or the migration ledger `migration_audit.id_map`. `k8s-` accounts
-  that fail any rule are never touched and only counted. No e-mail address or other personal data is printed.
+  that fail any rule are never touched and only counted. Their Keycloak users are deleted afterwards (`cleanupKeycloak`):
+  the same address pattern and first name, and only if the account is no longer in the database. No e-mail address or other personal data is printed.
 - Exit code 130 when a run was interrupted (after its cleanup). If a cleanup itself fails, the script says so and
   `--cleanup` removes the data later.
 
@@ -328,11 +331,11 @@ bash tests/hurl/run-api-tests.sh scenarios       # one or more folders
 
 **Verified (2026-12-11)** on macOS against the kind cluster: all 9 service files and all 4 scenario files passed.
 
-## 13. Keycloak (US-03.01: NIT-978, NIT-979)
+## 13. Keycloak (US-03.01, US-03.02)
 
-Keycloak 26.8.4 is the login server: it will keep users and passwords, show the login page and sign the tokens. **The
-services accept its tokens (US-04.01), but MediPortal still logs in through Identity until NIT-1001** (architecture.md
-§9), and Keycloak has no users yet.
+Keycloak 26.8.4 is the login server: it keeps users and passwords, shows the login page and signs the tokens. MediPortal
+logs in through it, and Identity creates its users at registration (architecture.md §9). Accounts from before that have
+no Keycloak user until NIT-1021.
 
 | | Address |
 |---|---|
@@ -349,12 +352,16 @@ both the address with the keys and the expected issuer, not `issuer-uri` alone. 
 `keycloak_svc`. No other service user may connect to it, and `keycloak_svc` can't read MediCore's schemas. A new
 Keycloak pod therefore continues where the old one stopped; `reset -Data` deletes this data too.
 
-**The realm** is [k8s/keycloak/medicore-realm.json](../k8s/keycloak/medicore-realm.json), without users or secrets:
+**The realm** is [k8s/keycloak/medicore-realm.json](../k8s/keycloak/medicore-realm.json), without people or secrets:
 
 - Realm roles `PATIENT`, `DOCTOR`, `STAFF`, in the token under `realm_access.roles`.
 - The client `mediportal`: public (a browser can't keep a secret), only authorization code with PKCE (S256). Allowed
   to log in from: `http://localhost` and Vite's `http://localhost:5173`. Keycloak ignores the port for `localhost`, so
   any program on this computer could start a login; the cloud version (NIT-1089) must list its exact https address.
+- The client `identity`: Identity's own login (a service account), which may manage users and nothing else. Its secret is
+  `KEYCLOAK_IDENTITY_SECRET` in `k8s/secrets.env`; the file only has a placeholder that Keycloak fills in at import. The
+  import leaves one user, `service-account-identity`.
+- The username is always the e-mail address.
 - The access token lives for 5 minutes and has the audience `medicore-api`, `sub` (Keycloak's own user id), `account_id`
   (MediCore's account id) and, if the user has them, `fhirPatientId` and `fhirPractitionerId`. All three ids are
   **strings**.
@@ -372,3 +379,21 @@ To change an existing realm, do both:
 
 `KEYCLOAK_ADMIN_PASSWORD` only applies the first time Keycloak starts. Change it later in the admin console (realm
 `master`), not in the file.
+
+**Changing Identity's secret.** Both sides must have the same value. Change `KEYCLOAK_IDENTITY_SECRET` in the file and run
+`deploy`, then set the same value in the admin console: realm `medicore` → Clients → `identity` → Credentials. If they
+differ, registration answers 502 and Identity logs `Keycloak refused the client "identity"`.
+
+**Making a doctor or staff account** (the registration form only makes patients):
+
+1. Register the person in MediPortal.
+2. Change the role in MediCore's database, with the right address and `DOCTOR` or `STAFF`:
+
+   ```bash
+   kubectl -n medicore exec postgres-0 -c postgres -- psql -U medinexus -d medinexus_db -c \
+     "UPDATE identity.users SET role = 'DOCTOR' WHERE email = 'doctor@example.test'"
+   ```
+
+3. Change it in the admin console: realm `medicore` → Users → the person → Role mapping. Assign `DOCTOR` (Assign role →
+   Realm roles) and unassign `PATIENT`. A user with two of the three roles is refused (401).
+4. The person signs out and in again.

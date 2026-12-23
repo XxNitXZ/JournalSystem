@@ -1,12 +1,10 @@
 import { useRef, useState } from 'react'
 import { LogOut } from 'lucide-react'
-import { useNavigate } from 'react-router'
 import { useAuth } from '../../features/auth/AuthContext.ts'
 
-/** Signs out through the existing logout endpoint and returns to the sign-in page. */
+/** Ends the session at Keycloak, which then sends the browser back to the sign-in page. */
 function SignOutButton() {
   const { signOut } = useAuth()
-  const navigate = useNavigate()
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
   const submitting = useRef(false)
@@ -18,7 +16,6 @@ function SignOutButton() {
     setFailed(false)
     try {
       await signOut()
-      navigate('/login')
     } catch {
       setFailed(true)
     } finally {

@@ -72,7 +72,7 @@ test('patient search page: API call, states, results and access', async (context
       const calls: string[] = []
       globalThis.fetch = async (url, options) => {
         calls.push(`${options?.method} ${String(url).slice(API_BASE_URL.length)}`)
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         assert.deepEqual(JSON.parse(String(options?.body)), { identifier: '19900101-2385', limit: 50, offset: 0 })
         return new Response(JSON.stringify({ items: hits.slice(0, 1), limit: 50, offset: 0, hasMore: false }))
       }

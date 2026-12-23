@@ -98,10 +98,12 @@ async function launch() {
 async function signIn(who) {
   const page = await (await browser.newContext()).newPage()
   await page.goto(`${BASE}/login`)
-  await page.locator('#login-email').fill(accounts[who].email)
-  await page.locator('#login-password').fill(password)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 15000 })
+  await page.getByRole('button', { name: 'Continue to sign in' }).click()
+  // Keycloak's own page (NIT-1001).
+  await page.locator('#username').fill(accounts[who].email)
+  await page.locator('#password').fill(password)
+  await page.locator('#kc-login').click()
+  await page.waitForURL((url) => /^\/(patient|doctor|staff)$/.test(url.pathname), { timeout: 15000 })
   return page
 }
 
@@ -138,7 +140,10 @@ try {
   const thumb = staff.locator(`[data-image-id="${seeded.json?.id}"]`)
   await thumb.waitFor({ timeout: 20000 })
   check('STAFF: the opened profile shows the image in the Images gallery', await thumb.isVisible())
-  const loaded = await thumb.locator('img').evaluate((img) => img.complete && img.naturalWidth > 0).catch(() => false)
+  await thumb.scrollIntoViewIfNeeded() // thumbnails load when they come near the visible part of the page
+  const loaded = await thumb.locator('img').elementHandle()
+    .then((img) => staff.waitForFunction((element) => element.naturalWidth > 0, img, { timeout: 20000 }))
+    .then(() => true, () => false)
   check('STAFF: the thumbnail loads through Envoy', loaded)
 
   heading('2. DOCTOR: Doctor\'s day; then search -> profile -> upload -> annotate, all in the UI')

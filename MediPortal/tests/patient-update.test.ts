@@ -100,7 +100,7 @@ test('Edit Patient: permissions, form, validation, API and errors', async (conte
       globalThis.fetch = async (url, options) => {
         calls.push({ method: String(options?.method), url: String(url),
           headers: options?.headers as Record<string, string>, body: options?.body as string | undefined })
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         return new Response(JSON.stringify({ ...profile, version: '3' }))
       }
       const request = { gender: 'FEMALE' }

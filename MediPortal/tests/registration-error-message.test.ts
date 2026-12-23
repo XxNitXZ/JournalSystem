@@ -10,7 +10,7 @@ test('registration error messages', async (context) => {
 
     await context.test('maps HTTP 400 to invalid registration feedback', () => {
       assert.equal(registrationErrorMessage(new ApiError(400, 'Bad Request', '/api/auth/register')),
-        'Registration data was rejected. Check your name, personnummer, email, phone number, password, and account type.')
+        'Registration data was rejected. Check your name, personnummer, email, phone number and password.')
     })
 
     await context.test('maps HTTP 409 to duplicate email feedback', () => {
@@ -27,9 +27,16 @@ test('registration error messages', async (context) => {
     })
 
     await context.test('maps other HTTP errors to generic registration feedback', () => {
-      for (const status of [401, 403, 404, 500, 503]) {
+      for (const status of [401, 403, 404, 500]) {
         assert.equal(registrationErrorMessage(new ApiError(status, 'Internal details', '/api/auth/register')),
           'Registration failed. Please try again later.')
+      }
+    })
+
+    await context.test('says that no account was created when Keycloak did not answer', () => {
+      for (const status of [502, 503]) {
+        assert.match(registrationErrorMessage(new ApiError(status, 'Internal details', '/api/auth/register')),
+          /not created because the sign-in service did not answer/)
       }
     })
 

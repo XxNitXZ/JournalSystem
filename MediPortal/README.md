@@ -6,8 +6,8 @@ Messaging, Images and Search — never to the old monolith.
 ## How API calls reach the services
 
 All calls go through `src/services/apiClient.ts` as **relative** paths (`/api/...`) on MediPortal's own origin, with
-`credentials: 'include'` so the JWT cookie (`medicore_token`: HttpOnly, SameSite=Strict) goes with them. There is no
-CSRF token and no API base URL.
+the access token from Keycloak as `Authorization: Bearer`. No cookies are sent, so there is no CSRF token, and there is no
+API base URL.
 
 `npm run dev` and `npm run preview` forward the paths to the services (`apiProxy.ts`, used by `vite.config.ts`). In
 Kubernetes the Ingress does the same with the same prefixes (`docs/architecture.md` §8).
@@ -22,10 +22,31 @@ Kubernetes the Ingress does the same with the same prefixes (`docs/architecture.
 
 Rules match whole path segments (`/api/journal-access` never catches `/api/journal-access-requests`), and nothing else
 is forwarded: `/internal/**` (service-to-service only), `/actuator/**`, Quarkus' `/q/**` and unknown paths never reach
-a service. Because the browser only sees one origin, no CORS is needed. Other service addresses can be set in
+a service. Because API calls only go to one origin, no CORS is needed. Other service addresses can be set in
 `.env.local` with `MEDIPORTAL_IDENTITY_URL`, `MEDIPORTAL_CLINICAL_URL`, `MEDIPORTAL_MESSAGING_URL`,
 `MEDIPORTAL_IMAGES_URL` and `MEDIPORTAL_SEARCH_URL` (see `.env.example`); they are read only by the Vite config and never
 built into the bundle.
+
+## Signing in
+
+Users sign in on Keycloak's page (`src/features/auth/keycloak.ts`, library `keycloak-js`, authorization code with PKCE).
+The token is only kept in memory; after a reload a hidden frame gets a new one (`public/silent-check-sso.html`). Our own
+form creates patient accounts. Details: `docs/architecture.md` §9.
+
+Keycloak's address is `http://localhost/auth`, the local cluster's. Another one can be set at build time with
+`VITE_KEYCLOAK_URL` in `.env.local`. **Without a running Keycloak nobody can sign in**, so `npm run dev` also needs the
+cluster (`docs/kubernetes.md`). Let it use the cluster's services too, with these lines in `.env.local`:
+
+```
+MEDIPORTAL_IDENTITY_URL=http://localhost
+MEDIPORTAL_CLINICAL_URL=http://localhost
+MEDIPORTAL_MESSAGING_URL=http://localhost
+MEDIPORTAL_IMAGES_URL=http://localhost
+MEDIPORTAL_SEARCH_URL=http://localhost
+```
+
+**Don't give a locally started Identity the cluster's `KEYCLOAK_IDENTITY_SECRET`.** It has its own database, where the same
+account id is another person, so it could change or delete the wrong login. Without the secret it can't touch Keycloak.
 
 ## Running locally (Windows PowerShell)
 

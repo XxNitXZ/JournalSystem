@@ -18,7 +18,7 @@ test('own record after approval: renew the session once, retry at most once (NIT
       globalThis.fetch = async (url, init) => {
         const path = String(url)
         calls.push(`${init?.method} ${path}`)
-        assert.equal(init?.credentials, 'include')
+        assert.equal(init?.credentials, 'omit')
         const next = routes[path]?.shift()
         if (!next) throw new Error(`unexpected ${path}`)
         return next()

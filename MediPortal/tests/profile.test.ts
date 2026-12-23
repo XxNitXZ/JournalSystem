@@ -25,8 +25,8 @@ test('account management: read-only identity, contact details and password', asy
       globalThis.fetch = async (url, options) => {
         calls.push({ method: String(options?.method), path: String(url).slice(API_BASE_URL.length),
           headers: options?.headers as Record<string, string>, body: options?.body as string | undefined })
-        assert.equal(options?.credentials, 'include')
-        return status === 204 ? new Response(null, { status }) : new Response(JSON.stringify(response), { status })
+        assert.equal(options?.credentials, 'omit')
+        return new Response(JSON.stringify(response), { status })
       }
       return calls
     }
@@ -52,23 +52,19 @@ test('account management: read-only identity, contact details and password', asy
       assert.match(renderAccount(state, user), /<dt>Personnummer<\/dt><dd>Loading…<\/dd>/)
     })
 
-    await context.test('the contact form edits only e-mail and phone, with the current password', () => {
+    await context.test('the contact form edits only e-mail and phone', () => {
       const html = renderAccount(state, user, 'contact', profile)
       assert.match(html, /<input[^>]*value="anna@example\.test"[^>]*name="email"|<input[^>]*name="email"[^>]*value="anna@example\.test"/)
       assert.match(html, /<input[^>]*value="\+46701234567"[^>]*name="phoneNumber"|<input[^>]*name="phoneNumber"[^>]*value="\+46701234567"/)
-      assert.match(html, /name="currentPassword"/)
-      assert.match(html, /Required only when you change your email address/)
+      assert.doesNotMatch(html, /type="password"/)
       assert.doesNotMatch(html, /name="givenName"|name="familyName"|name="personnummer"|name="role"/)
       // Identity stays visible and read-only.
       assert.match(html, /<dd>20041220-1971<\/dd>/)
     })
 
-    await context.test('the password form asks for current, new and confirmed password', () => {
-      const html = renderAccount(state, user, 'password', profile)
-      for (const field of ['currentPassword', 'newPassword', 'confirmPassword']) {
-        assert.match(html, new RegExp(`type="password"[^>]*name="${field}"|name="${field}"[^>]*type="password"`))
-      }
-      assert.match(html, /Confirm new password/)
+    await context.test('the password is changed on the sign-in page; coming back shows the result once', () => {
+      assert.doesNotMatch(renderAccount(state, user, null, profile), /Your password has been changed/)
+      assert.match(renderAccount({ ...state, passwordChanged: true }, user, null, profile), /Your password has been changed\./)
     })
 
     await context.test('phone numbers are normalized like MediCore without changing digits', () => {
@@ -83,26 +79,24 @@ test('account management: read-only identity, contact details and password', asy
       }
     })
 
-    await context.test('a contact change sends only contact fields, and the e-mail only with the password', () => {
-      const phoneOnly = forms.contactUpdate({ email: 'ANNA@example.test', phoneNumber: '070-123 45 67', currentPassword: '' },
+    await context.test('a contact change sends only contact fields, and the e-mail only when it changes', () => {
+      const phoneOnly = forms.contactUpdate({ email: 'ANNA@example.test', phoneNumber: '070-123 45 67' },
         'anna@example.test')
       assert.deepEqual(phoneOnly, { ok: true, update: { phoneNumber: '0701234567' } })
-      assert.deepEqual(forms.contactUpdate({ email: 'anna@example.test', phoneNumber: ' ', currentPassword: '' },
+      assert.deepEqual(forms.contactUpdate({ email: 'anna@example.test', phoneNumber: ' ' },
         'anna@example.test'), { ok: true, update: { phoneNumber: null } })
-      const withEmail = forms.contactUpdate({ email: ' new@example.test ', phoneNumber: '', currentPassword: 'secret' },
+      const withEmail = forms.contactUpdate({ email: ' new@example.test ', phoneNumber: '' },
         'anna@example.test')
-      assert.deepEqual(withEmail, { ok: true, update: { phoneNumber: null, email: 'new@example.test', currentPassword: 'secret' } })
-      assert.match(forms.contactUpdate({ email: 'new@example.test', phoneNumber: '', currentPassword: '' },
-        'anna@example.test').error, /current password/)
-      assert.match(forms.contactUpdate({ email: 'not-an-email', phoneNumber: '', currentPassword: 'x' },
+      assert.deepEqual(withEmail, { ok: true, update: { phoneNumber: null, email: 'new@example.test' } })
+      assert.match(forms.contactUpdate({ email: 'not-an-email', phoneNumber: '' },
         'anna@example.test').error, /valid email/)
-      assert.match(forms.contactUpdate({ email: 'anna@example.test', phoneNumber: '12', currentPassword: '' },
+      assert.match(forms.contactUpdate({ email: 'anna@example.test', phoneNumber: '12' },
         'anna@example.test').error, /valid phone number/)
     })
 
     await context.test('saving a new e-mail updates the signed-in user at once', async () => {
       const accepted: unknown[] = []
-      const result = await forms.saveContact({ email: 'new@example.test', phoneNumber: '', currentPassword: 'secret' }, user, {
+      const result = await forms.saveContact({ email: 'new@example.test', phoneNumber: '' }, user, {
         update: async () => ({ ...profile, email: 'new@example.test', phoneNumber: null }),
         accept: (next: unknown) => accepted.push(next),
       })
@@ -111,15 +105,22 @@ test('account management: read-only identity, contact details and password', asy
 
       // A phone-only change keeps the signed-in user as is; failures change nothing.
       const unchanged: unknown[] = []
-      await forms.saveContact({ email: user.email, phoneNumber: '0701234567', currentPassword: '' }, user, {
+      await forms.saveContact({ email: user.email, phoneNumber: '0701234567' }, user, {
         update: async () => profile, accept: (next: unknown) => unchanged.push(next),
       })
       assert.deepEqual(unchanged, [])
-      const failed = await forms.saveContact({ email: 'new@example.test', phoneNumber: '', currentPassword: 'wrong' }, user, {
-        update: async () => { throw new ApiError(403, 'x', '/api/auth/profile', 'CURRENT_PASSWORD_INVALID') },
+      const failed = await forms.saveContact({ email: 'new@example.test', phoneNumber: '' }, user, {
+        update: async () => { throw new ApiError(403, 'x', '/api/auth/profile', 'RECENT_LOGIN_REQUIRED') },
         accept: () => assert.fail('must not update the session'),
       })
-      assert.deepEqual(failed, { ok: false, error: 'Your current password is not correct.' })
+      assert.equal(failed.ok, false)
+      assert.equal(failed.signInAgain, true, 'the form offers to confirm the password')
+      assert.match(failed.error, /confirm your password first/)
+      const taken = await forms.saveContact({ email: 'new@example.test', phoneNumber: '' }, user, {
+        update: async () => { throw new ApiError(409, 'x', '/api/auth/profile', 'EMAIL_TAKEN') },
+        accept: () => assert.fail('must not update the session'),
+      })
+      assert.deepEqual(taken, { ok: false, error: 'This email address is already used by another account.' })
     })
 
     await context.test('the API calls use the session, no CSRF token, and only the allowed fields', async () => {
@@ -132,28 +133,12 @@ test('account management: read-only identity, contact details and password', asy
       assert.deepEqual(calls.map((call) => `${call.method} ${call.path}`), ['PATCH /api/auth/profile'])
       assert.equal(calls[0].headers['X-CSRF-TOKEN'], undefined)
       assert.deepEqual(JSON.parse(calls[0].body ?? ''), { phoneNumber: '0701234567' })
-
-      calls = recordCalls(null, 204)
-      const change = { currentPassword: 'old', newPassword: 'New-Passw0rd', confirmPassword: 'New-Passw0rd' }
-      assert.equal(await service.changePassword(change), undefined)
-      assert.deepEqual(calls.map((call) => `${call.method} ${call.path}`), ['POST /api/auth/password'])
-      assert.deepEqual(JSON.parse(calls[0].body ?? ''), change)
     })
 
-    await context.test('password changes are validated and errors never repeat input', () => {
-      const valid = { currentPassword: 'old', newPassword: 'New-Passw0rd ', confirmPassword: 'New-Passw0rd ' }
-      assert.equal(forms.validatePasswordChange(valid), null)
-      assert.match(forms.validatePasswordChange({ ...valid, currentPassword: '' }), /current password/)
-      assert.match(forms.validatePasswordChange({ ...valid, newPassword: '  ', confirmPassword: '  ' }), /new password/)
-      assert.match(forms.validatePasswordChange({ ...valid, newPassword: 'å'.repeat(37), confirmPassword: 'å'.repeat(37) }),
-        /72 characters/)
-      assert.match(forms.validatePasswordChange({ ...valid, confirmPassword: 'other' }), /must match/)
-
+    await context.test('errors never repeat input', () => {
       const message = (status: number, code?: string) => service.accountErrorMessage(new ApiError(status, 'x', '/api/auth', code))
-      assert.match(message(403, 'CURRENT_PASSWORD_INVALID'), /current password is not correct/)
       assert.match(message(409, 'EMAIL_TAKEN'), /already used by another account/)
       assert.match(message(400, 'PHONE_INVALID'), /valid phone number/)
-      assert.match(message(400, 'PASSWORD_MISMATCH'), /must match/)
       assert.match(message(400, 'FIELD_NOT_EDITABLE'), /cannot be changed/)
       assert.match(message(401), /Sign in again/)
       assert.match(message(500), /could not be saved/)

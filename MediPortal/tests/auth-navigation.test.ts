@@ -28,6 +28,8 @@ test('shared authentication drives patient navigation and routes', async (contex
       assert.match(html, /<label[^>]*for="register-personnummer"[^>]*>Personnummer<\/label>/)
       assert.ok(html.includes('name="personnummer"'))
       assert.match(html, /Used to find your medical record/)
+      // Only patients register themselves (NIT-1002).
+      assert.doesNotMatch(html, /name="role"|Account type/)
     })
 
     await context.test('authenticated users cannot see Register or render its form', () => {
@@ -138,8 +140,16 @@ test('shared authentication drives patient navigation and routes', async (contex
       assert.match(signedIn, /Sign out/)
       const signedOut = renderRoute(state, '/login')
       assert.doesNotMatch(signedOut, /href="\/patient"/)
-      assert.match(signedOut, /Login details/)
+      assert.match(signedOut, /Continue to sign in/)
+      // The password is only ever typed on Keycloak's page.
+      assert.doesNotMatch(signedOut, /<input/)
       assert.doesNotMatch(signedOut, /patient@example.com/)
+    })
+    await context.test('a login without a MediCore account can only sign out', () => {
+      const html = renderRoute({ ...state, error: 'Not connected.', withoutAccount: true }, '/login')
+      assert.match(html, /Not connected\./)
+      assert.match(html, /<\/svg>Sign out<\/button>/)
+      assert.doesNotMatch(html, /Continue to sign in|Create an account/)
     })
   } finally {
     await server.close()

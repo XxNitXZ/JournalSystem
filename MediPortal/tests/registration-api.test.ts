@@ -8,14 +8,14 @@ test('registration sends JSON and preserves API errors', async (context) => {
   try {
     const { registerUser } = await server.ssrLoadModule('/src/features/auth/registrationService.ts')
     const { ApiError, API_BASE_URL } = await server.ssrLoadModule('/src/services/apiClient.ts')
-    const request = { email: 'user@example.com', password: 'a password', role: 'DOCTOR', givenName: 'Anna', familyName: 'Testsson',
+    const request = { email: 'user@example.com', password: 'a password', givenName: 'Anna', familyName: 'Testsson',
       personnummer: '182003151236' }
-    const response = { id: 42, email: request.email, role: request.role }
+    const response = { id: 42, email: request.email, role: 'PATIENT' }
 
     await context.test('POSTs only registration data and returns the response', async () => {
       const controller = new AbortController()
       globalThis.fetch = async (url, options) => {
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         assert.equal(url, `${API_BASE_URL}/api/auth/register`)
         assert.equal(options?.method, 'POST')
         assert.deepEqual(options?.headers, { Accept: 'application/json', 'Content-Type': 'application/json' })

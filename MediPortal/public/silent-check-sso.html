@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>MediCore</title>
+  </head>
+  <body>
+    <!-- Keycloak sends the hidden frame here after a page load (src/features/auth/keycloak.ts); this passes its answer on. -->
+    <script>
+      parent.postMessage(location.href, location.origin)
+    </script>
+  </body>
+</html>

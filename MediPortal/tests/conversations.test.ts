@@ -17,7 +17,7 @@ test('patient conversations API, rendering and access', async (context) => {
       const controller = new AbortController()
       globalThis.fetch = async (url, options) => {
         calls.push(`${options?.method} ${url}`)
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         assert.equal(options?.signal, controller.signal)
         return new Response(JSON.stringify(String(url).endsWith('/9') ? [] : conversations))
       }

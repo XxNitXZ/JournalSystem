@@ -1,5 +1,8 @@
 # Local run and regression tests
 
+> **`run-http-regression.ps1` no longer passes (US-03.02).** It registers doctors through the API and starts no Keycloak,
+> which registration now needs. Use `node k8s/tests/verify-platform.mjs` against the cluster instead (docs/kubernetes.md §10).
+
 Tools for running MediCore's microservices on one Windows machine (Windows PowerShell 5.1, Docker Desktop with the
 `medinexus-postgres` container) and for the regression tests of US-02.04 (NIT-338 to NIT-340).
 

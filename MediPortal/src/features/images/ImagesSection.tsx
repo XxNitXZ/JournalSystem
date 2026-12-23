@@ -7,7 +7,8 @@ import LoadingState from '../../components/ui/LoadingState.tsx'
 import { formatDateTime } from '../journalaccess/journalAccessText.ts'
 import ImageEditor from './editor/ImageEditor.tsx'
 import { appendImagePage, canBeAnnotated, formatImageSize, imageAlt, imageListError, imageTypeLabel, isAnnotatedCopy } from './imageForm.ts'
-import { imageUrl, listPatientImages } from './imageService.ts'
+import { listPatientImages } from './imageService.ts'
+import StoredImage from './StoredImage.tsx'
 import type { PatientImage } from './types.ts'
 import UploadImageForm from './UploadImageForm.tsx'
 
@@ -32,7 +33,7 @@ export interface MoreImages {
 
 /**
  * The gallery: thumbnails newest first, each the stored image scaled down by CSS and loaded only when it comes into
- * view (loading="lazy"). Opening one shows it full size. Exported for tests.
+ * view. Opening one shows it full size. Exported for tests.
  */
 export function ImageGalleryView({ state, onOpen, more }: {
   state: ImageListState; onOpen?: (image: PatientImage) => void; more?: MoreImages
@@ -50,7 +51,7 @@ export function ImageGalleryView({ state, onOpen, more }: {
           </p>
           : <button type="button" className="image-gallery__thumb" onClick={() => onOpen?.(image)}
             aria-label={`View ${imageAlt(image)}`} data-image-id={image.id}>
-            <img src={imageUrl(image.id)} alt={imageAlt(image)} loading="lazy" decoding="async"
+            <StoredImage id={image.id} alt={imageAlt(image)} lazy
               onError={() => setBroken((current) => new Set(current).add(image.id))} />
           </button>}
         <p className="image-gallery__meta">
@@ -72,6 +73,7 @@ export function ImageGalleryView({ state, onOpen, more }: {
  */
 export function ImagePreview({ image, onClose, onAnnotate }: { image: PatientImage; onClose: () => void; onAnnotate?: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const [failed, setFailed] = useState(false)
   useEffect(() => {
     const element = dialog.current
     if (element && !element.open) element.showModal()
@@ -85,7 +87,8 @@ export function ImagePreview({ image, onClose, onAnnotate }: { image: PatientIma
         <button type="button" className="btn btn--ghost btn--sm" onClick={() => dialog.current?.close()}>Close</button>
       </div>
     </div>
-    <img className="image-preview__image" src={imageUrl(image.id)} alt={imageAlt(image)} />
+    {failed ? <Alert tone="error" role="alert">The image could not be loaded.</Alert>
+      : <StoredImage className="image-preview__image" id={image.id} alt={imageAlt(image)} onError={() => setFailed(true)} />}
     <p className="muted">
       {isAnnotatedCopy(image) && <><Badge tone="primary">Annotated</Badge>{' '}</>}
       {imageTypeLabel(image.contentType)} · {formatImageSize(image.size)}

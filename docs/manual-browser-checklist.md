@@ -20,11 +20,13 @@ it with the operator command (`FhirIdentityProvisioning`, docs/architecture.md).
 
 ## 1. Registration and login
 
-- [ ] Register a PATIENT: the form validates (e-mail, password, names, personnummer) and you are signed in afterwards.
+- [ ] Register: the form validates (e-mail, password, names, personnummer), then Keycloak's page opens with the e-mail
+      filled in. After the password the patient dashboard opens.
 - [ ] Register with an e-mail or personnummer that is already used: a clear error, nothing created.
 - [ ] Sign out, then sign in with a wrong password: an error, no session. Sign in correctly: the dashboard opens.
 - [ ] Reload the page while signed in: you stay signed in.
-- [ ] Account page: change the phone number; change the password, then sign in with the new password.
+- [ ] Account page: change the phone number and the e-mail address; change the password (on Keycloak's page), then sign in
+      with the new password.
 
 ## 2. Journal access request, approval and own record
 
@@ -59,10 +61,10 @@ it with the operator command (`FhirIdentityProvisioning`, docs/architecture.md).
 
 - [ ] Stop Clinical (or the FHIR server) while a profile page is open and reload: a "temporarily unavailable" message,
       not a blank page or raw error.
-- [ ] Wait until the session expires (30 minutes) or delete the `medicore_token` cookie, then act: you are asked to sign
-      in again.
+- [ ] Wait until the session expires (30 minutes without use), or end it in Keycloak's admin console (Users → Sessions)
+      and wait 5 minutes, then act: you are asked to sign in again.
 - [ ] As a PATIENT, open a clinician URL directly (for example `/patients/<id>`): access is refused with a clear message.
-- [ ] Sign out: you return to the start page, and the back button does not show protected data.
+- [ ] Sign out: you return to the sign-in page, signing in asks for the password again, and the back button does not show protected data.
 
 ## Result
 

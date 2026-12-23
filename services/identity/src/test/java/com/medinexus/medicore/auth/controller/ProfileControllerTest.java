@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -18,8 +19,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Instant;
 import java.util.Optional;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,8 +32,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -43,21 +47,33 @@ import com.medinexus.medicore.auth.repository.UserRepository;
 import com.medinexus.medicore.auth.service.AccountTokenService;
 import com.medinexus.medicore.auth.service.AuthenticationService;
 import com.medinexus.medicore.auth.service.ProfileService;
-import com.medinexus.medicore.config.PasswordEncoderConfig;
 import com.medinexus.medicore.config.SecurityConfig;
+import com.medinexus.medicore.keycloak.KeycloakUsers;
+import com.medinexus.medicore.security.jwt.FakeKeycloak;
 
 import jakarta.servlet.http.Cookie;
 
 /**
- * GET/PATCH /api/auth/profile and POST /api/auth/password with the real security configuration, a real login
- * cookie and the real {@link ProfileService}; only the repository is mocked. Fictional data only.
+ * GET/PATCH /api/auth/profile with the real security configuration, a real login cookie, signed Keycloak tokens and the real {@link ProfileService}; only the repository is mocked. Fictional data only.
  */
 @WebMvcTest({ProfileController.class, AuthenticationController.class})
-@Import({SecurityConfig.class, ProfileService.class, PasswordEncoderConfig.class, AccountTokenService.class})
+@Import({SecurityConfig.class, ProfileService.class, AccountTokenService.class})
 class ProfileControllerTest {
 
     private static final String PASSWORD = "a secure password";
     private static final String LOGIN = "{\"email\":\"anna@example.test\",\"password\":\"" + PASSWORD + "\"}";
+
+    private static final FakeKeycloak KEYCLOAK = new FakeKeycloak();
+
+    @DynamicPropertySource
+    static void keycloak(DynamicPropertyRegistry registry) {
+        registry.add("medinexus.keycloak.jwk-set-uri", KEYCLOAK::keysUrl);
+    }
+
+    @AfterAll
+    static void stopKeycloak() {
+        KEYCLOAK.close();
+    }
 
     @Autowired
     private MockMvc mvc;
@@ -68,8 +84,8 @@ class ProfileControllerTest {
     @MockitoBean
     private UserRepository repository;
 
-    @Autowired
-    private JwtDecoder decoder;
+    @MockitoBean
+    private KeycloakUsers keycloakUsers;
 
     private User account;
 
@@ -90,7 +106,6 @@ class ProfileControllerTest {
             return 1;
         });
         when(repository.updatePhoneNumber(eq(7L), any())).thenReturn(1);
-        when(repository.updatePasswordHash(eq(7L), anyString())).thenReturn(1);
     }
 
     /** Signs in through the real login endpoint and returns the token cookie. */
@@ -126,48 +141,53 @@ class ProfileControllerTest {
         verify(repository, never()).updatePhoneNumber(anyLong(), any());
     }
 
-    @Test
-    void theEmailChangeRenewsTheCookieAndMeShowsTheNewAddressAtOnce() throws Exception {
-        Cookie session = signIn(Role.PATIENT);
-        Cookie renewed = tokenCookie(mvc.perform(patch("/api/auth/profile").cookie(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"anna.new@example.test\",\"currentPassword\":\"" + PASSWORD + "\"}"))
-                .andExpect(status().isOk())
-                .andExpect(content().json("{\"email\":\"anna.new@example.test\",\"givenName\":\"Anna\"}"))
-                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(PASSWORD))))
-                .andReturn());
-        verify(repository).updateEmail(7L, "anna.new@example.test");
-        // The renewed token carries the new address; the role is unchanged.
-        assertThat(decoder.decode(renewed.getValue()).getClaimAsString("email")).isEqualTo("anna.new@example.test");
-        assertThat(decoder.decode(renewed.getValue()).getClaimAsString("role")).isEqualTo("PATIENT");
+    private static String keycloakToken(Instant signedInAt) {
+        return "Bearer " + KEYCLOAK.token("PATIENT", 7, claims -> claims.claim("auth_time", signedInAt.getEpochSecond()));
+    }
 
-        mvc.perform(get("/api/auth/me").cookie(renewed))
-                .andExpect(status().isOk())
-                .andExpect(content().json("""
-                        {"id":7,"email":"anna.new@example.test","role":"PATIENT","givenName":"Anna","familyName":"Testsson"}
-                        """, JsonCompareMode.STRICT));
+    private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder change(String body) {
+        return patch("/api/auth/profile").contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
     @Test
-    void wrongPasswordsAndTakenEmailsAreRejectedWithCodes() throws Exception {
-        Cookie session = signIn(Role.STAFF);
-        mvc.perform(patch("/api/auth/profile").cookie(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"new@example.test\",\"currentPassword\":\"wrong\"}"))
-                .andExpect(status().isForbidden())
-                .andExpect(apiError("CURRENT_PASSWORD_INVALID"));
-        when(repository.existsByEmail("taken@example.test")).thenReturn(true);
-        mvc.perform(patch("/api/auth/profile").cookie(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"taken@example.test\",\"currentPassword\":\"" + PASSWORD + "\"}"))
-                .andExpect(status().isConflict())
-                .andExpect(apiError("EMAIL_TAKEN"));
-        mvc.perform(patch("/api/auth/profile").cookie(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"phoneNumber\":\"12\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(apiError("PHONE_INVALID"));
-        mvc.perform(patch("/api/auth/profile").cookie(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                .content("{")).andExpect(status().isBadRequest());
+    void theEmailChangesRightAfterAKeycloakLogin() throws Exception {
+        String token = keycloakToken(Instant.now().minusSeconds(60));
+        var answer = mvc.perform(change("{\"email\":\"anna.new@example.test\"}").header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"email\":\"anna.new@example.test\",\"givenName\":\"Anna\"}")).andReturn();
+        assertThat(tokenCookie(answer)).as("no second login").isNull();
+        verify(repository).updateEmail(7L, "anna.new@example.test");
+        verify(keycloakUsers).changeEmail(7L, "anna.new@example.test");
+
+        // The token still has the old address; the account decides what MediPortal shows.
+        mvc.perform(get("/api/auth/me").header("Authorization", token)).andExpect(content().json("""
+                {"id":7,"email":"anna.new@example.test","role":"PATIENT","givenName":"Anna","familyName":"Testsson"}
+                """, JsonCompareMode.STRICT));
+    }
+
+    @Test
+    void anOldLoginOrTheOldCookieCannotChangeTheEmail() throws Exception {
+        String email = "{\"email\":\"new@example.test\"}";
+        mvc.perform(change(email).header("Authorization", keycloakToken(Instant.now().minusSeconds(600))))
+                .andExpect(status().isForbidden()).andExpect(apiError("RECENT_LOGIN_REQUIRED"));
+        mvc.perform(change(email).header("Authorization", "Bearer " + KEYCLOAK.token("PATIENT", 7)))
+                .andExpect(status().isForbidden()).andExpect(apiError("RECENT_LOGIN_REQUIRED"));
+        mvc.perform(change(email).cookie(signIn(Role.PATIENT)))
+                .andExpect(status().isForbidden()).andExpect(apiError("RECENT_LOGIN_REQUIRED"));
         verify(repository, never()).updateEmail(anyLong(), anyString());
-        // Nothing was changed: the account still has the old address.
-        mvc.perform(get("/api/auth/me").cookie(session)).andExpect(content().json("{\"email\":\"anna@example.test\"}"));
+        verifyNoInteractions(keycloakUsers);
+    }
+
+    @Test
+    void takenEmailsAndInvalidValuesAreRejectedWithCodes() throws Exception {
+        String token = keycloakToken(Instant.now());
+        when(repository.existsByEmail("taken@example.test")).thenReturn(true);
+        mvc.perform(change("{\"email\":\"taken@example.test\"}").header("Authorization", token))
+                .andExpect(status().isConflict()).andExpect(apiError("EMAIL_TAKEN"));
+        mvc.perform(change("{\"phoneNumber\":\"12\"}").header("Authorization", token))
+                .andExpect(status().isBadRequest()).andExpect(apiError("PHONE_INVALID"));
+        mvc.perform(change("{").header("Authorization", token)).andExpect(status().isBadRequest());
+        verify(repository, never()).updateEmail(anyLong(), anyString());
     }
 
     @Test
@@ -180,27 +200,9 @@ class ProfileControllerTest {
     }
 
     @Test
-    void thePasswordChangesWithTheCurrentPasswordAndNothingIsEchoed() throws Exception {
-        Cookie session = signIn(Role.PATIENT);
-        mvc.perform(post("/api/auth/password").cookie(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"currentPassword\":\"" + PASSWORD
-                                + "\",\"newPassword\":\"New-Passw0rd\",\"confirmPassword\":\"New-Passw0rd\"}"))
-                .andExpect(status().isNoContent())
-                .andExpect(content().string(""));
-        verify(repository).updatePasswordHash(eq(7L), org.mockito.ArgumentMatchers.startsWith("$2"));
-
-        mvc.perform(post("/api/auth/password").cookie(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"currentPassword\":\"wrong\",\"newPassword\":\"New-Passw0rd\","
-                                + "\"confirmPassword\":\"New-Passw0rd\"}"))
-                .andExpect(status().isForbidden())
-                .andExpect(apiError("CURRENT_PASSWORD_INVALID"));
-        mvc.perform(post("/api/auth/password").cookie(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"currentPassword\":\"" + PASSWORD
-                                + "\",\"newPassword\":\"New-Passw0rd\",\"confirmPassword\":\"Other\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(apiError("PASSWORD_MISMATCH"));
-        // The sign-in survives a password change (stateless tokens stay valid until they expire).
-        mvc.perform(get("/api/auth/me").cookie(session)).andExpect(status().isOk());
+    void thePasswordIsNotChangedHereAnyMore() throws Exception {
+        mvc.perform(post("/api/auth/password").cookie(signIn(Role.PATIENT)).contentType(MediaType.APPLICATION_JSON)
+                .content("{}")).andExpect(status().isForbidden());
     }
 
     @Test
@@ -208,13 +210,10 @@ class ProfileControllerTest {
         mvc.perform(get("/api/auth/profile")).andExpect(status().isUnauthorized());
         mvc.perform(patch("/api/auth/profile").with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"phoneNumber\":\"0701234567\"}")).andExpect(status().isUnauthorized());
-        mvc.perform(post("/api/auth/password").with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                .content("{}")).andExpect(status().isUnauthorized());
 
         Cookie session = signIn(Role.STAFF);
         mvc.perform(put("/api/auth/profile").cookie(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content("{}")).andExpect(status().isForbidden());
         verify(repository, never()).updatePhoneNumber(anyLong(), any());
-        verify(repository, never()).updatePasswordHash(anyLong(), anyString());
     }
 }

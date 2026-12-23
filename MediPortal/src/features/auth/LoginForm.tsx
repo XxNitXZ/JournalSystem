@@ -1,74 +1,49 @@
-import { useRef, useState, type SubmitEvent } from 'react'
-import { LogIn } from 'lucide-react'
-import { Link, Navigate } from 'react-router'
+import { useState } from 'react'
+import { LogIn, LogOut } from 'lucide-react'
+import { Link, Navigate, useSearchParams } from 'react-router'
 import AuthLayout from '../../components/layout/AuthLayout.tsx'
 import Alert from '../../components/ui/Alert.tsx'
-import FormField from '../../components/ui/FormField.tsx'
 import LoadingState from '../../components/ui/LoadingState.tsx'
 import AccountOverview from './AccountOverview.tsx'
 import { useAuth } from './AuthContext.ts'
-import { loginErrorMessage } from './loginErrorMessage.ts'
 import { dashboardPath } from './roleLabels.ts'
 
+/** Sign-in page: the password is entered on Keycloak's page, which this button opens. */
 function LoginForm() {
-  const { user, loading, error: sessionError, signIn } = useAuth()
+  const { user, loading, error: sessionError, withoutAccount, signIn, signOut } = useAuth()
+  const [query] = useSearchParams()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const [signedInHere, setSignedInHere] = useState(false)
-  const submitting = useRef(false)
 
-  async function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (submitting.current) return
-    const form = event.currentTarget
-    const fields = new FormData(form)
-    const email = String(fields.get('email') ?? '')
-    const password = String(fields.get('password') ?? '')
-    setError('')
-    if (!password.trim() || new TextEncoder().encode(password).length > 72) {
-      setError('Enter a password of up to 72 characters. Some special characters count as more than one.')
-      return
-    }
-    submitting.current = true
+  async function leave(go: () => Promise<void>) {
     setPending(true)
+    setError('')
     try {
-      await signIn({ email, password })
-      form.reset()
-      setSignedInHere(true)
-    } catch (failure: unknown) {
-      setError(loginErrorMessage(failure))
-    } finally {
-      submitting.current = false
+      await go()
+    } catch {
+      setError('Unable to open the sign-in page. Check your connection and try again.')
       setPending(false)
     }
   }
 
   if (loading) return <LoadingState label="Checking your session…" />
-  // Right after signing in, continue to the dashboard; otherwise /login shows the account page.
-  if (user && signedInHere) return <Navigate to={dashboardPath(user.role)} replace />
-  if (user) return <AccountOverview user={user} />
+  // Back from Keycloak, continue to the dashboard; otherwise /login shows the account page.
+  if (user && query.get('next') === 'dashboard') return <Navigate to={dashboardPath(user.role)} replace />
+  if (user) return <AccountOverview user={user} initialPanel={query.get('edit') === 'contact' ? 'contact' : null} />
 
   return (
     <AuthLayout titleId="login-title">
       <div>
         <h1 id="login-title">Sign in</h1>
-        <p className="auth__lead">Welcome back. Sign in with your email address and password.</p>
+        <p className="auth__lead">Welcome back. You enter your email address and password on our secure sign-in page.</p>
       </div>
-      <form className="form" onSubmit={submit} aria-busy={pending}>
-        <fieldset disabled={pending}>
-          <legend className="visually-hidden">Login details</legend>
-          <FormField htmlFor="login-email" label="Email">
-            <input id="login-email" name="email" type="email" autoComplete="username" maxLength={255} required />
-          </FormField>
-          <FormField htmlFor="login-password" label="Password">
-            <input id="login-password" name="password" type="password" autoComplete="current-password" required />
-          </FormField>
-          <button className="btn btn--primary btn--block" type="submit">
-            <LogIn size={18} aria-hidden="true" />
-            {pending ? 'Signing in…' : 'Sign in'}
-          </button>
-        </fieldset>
-      </form>
+      {withoutAccount
+        ? <button type="button" className="btn btn--primary btn--block" disabled={pending} onClick={() => void leave(signOut)}>
+          <LogOut size={18} aria-hidden="true" />{pending ? 'Signing out…' : 'Sign out'}
+        </button>
+        : <button type="button" className="btn btn--primary btn--block" disabled={pending} onClick={() => void leave(signIn)}>
+          <LogIn size={18} aria-hidden="true" />{pending ? 'Opening the sign-in page…' : 'Continue to sign in'}
+        </button>}
       <Alert tone="error" role="alert">{error || sessionError}</Alert>
       {!sessionError && (
         <p className="form__footer">New to MediCore? <Link to="/register">Create an account</Link></p>

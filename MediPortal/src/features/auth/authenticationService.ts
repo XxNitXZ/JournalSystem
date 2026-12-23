@@ -1,10 +1,7 @@
-import { ApiError, apiGet, apiPost, type ApiRequestOptions } from '../../services/apiClient.ts'
-import type { LoginRequest, UserDto } from './types.ts'
+import { ApiError, apiGet, type ApiRequestOptions } from '../../services/apiClient.ts'
+import type { UserDto } from './types.ts'
 
-export function login(request: LoginRequest, options?: ApiRequestOptions): Promise<UserDto> {
-  return apiPost<UserDto>('/api/auth/login', request, options)
-}
-
+/** The MediCore account of the signed-in user; null if there is none (401). */
 export async function getCurrentUser(options?: ApiRequestOptions): Promise<UserDto | null> {
   try {
     return await apiGet<UserDto>('/api/auth/me', options)
@@ -12,8 +9,4 @@ export async function getCurrentUser(options?: ApiRequestOptions): Promise<UserD
     if (error instanceof ApiError && error.status === 401) return null
     throw error
   }
-}
-
-export function logout(options?: ApiRequestOptions): Promise<void> {
-  return apiPost<void>('/api/auth/logout', undefined, options)
 }

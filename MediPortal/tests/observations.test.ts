@@ -42,7 +42,7 @@ test('observations form, API, values and role-specific sections', async (context
       const controller = new AbortController()
       globalThis.fetch = async (url, options) => {
         calls.push(`${options?.method} ${url}`)
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         assert.equal(options?.signal, controller.signal)
         if (options?.method === 'POST') {
           assert.equal((options.headers as Record<string, string>)['X-CSRF-TOKEN'], undefined)

@@ -18,7 +18,7 @@ test('message composer API, submission and navigation', async (context) => {
       globalThis.fetch = async (url, options) => {
         assert.ok(String(url).endsWith('/api/messages/recipients'))
         assert.equal(options?.method, 'GET')
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         assert.equal(options?.signal, controller.signal)
         return new Response(JSON.stringify(recipients))
       }
@@ -27,7 +27,7 @@ test('message composer API, submission and navigation', async (context) => {
     await context.test('POST sends only recipient/content with cookies, no CSRF token', async () => {
       let posts = 0
       globalThis.fetch = async (_url, options) => {
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         assert.equal(options?.method, 'POST')
         posts++
         assert.equal((options?.headers as Record<string, string>)['X-CSRF-TOKEN'], undefined)

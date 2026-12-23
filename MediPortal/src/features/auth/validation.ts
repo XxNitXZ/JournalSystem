@@ -1,5 +1,4 @@
 import { isFuturePersonnummer, localToday, normalizePersonnummer } from '../patientmanagement/personnummer.ts'
-import { roles } from './types.ts'
 
 const MAX_NAME_LENGTH = 100
 
@@ -21,7 +20,7 @@ export function validateAccountNames(givenName: string, familyName: string): str
   return null
 }
 
-export function validateRegistration(email: string, password: string, confirmation: string, role: string): string | null {
+export function validateRegistration(email: string, password: string, confirmation: string): string | null {
   if (email.length > 255 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return 'Enter a valid email address of at most 255 characters.'
   }
@@ -30,9 +29,6 @@ export function validateRegistration(email: string, password: string, confirmati
   }
   if (!confirmation || password !== confirmation) {
     return 'Passwords must match.'
-  }
-  if (!roles.some((value) => value === role)) {
-    return 'Select a role.'
   }
   return null
 }

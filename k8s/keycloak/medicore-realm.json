@@ -4,6 +4,7 @@
   "enabled": true,
   "sslRequired": "external",
   "registrationAllowed": false,
+  "registrationEmailAsUsername": true,
   "loginWithEmailAllowed": true,
   "duplicateEmailsAllowed": false,
   "resetPasswordAllowed": false,
@@ -113,6 +114,37 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "identity",
+      "name": "Identity service",
+      "description": "Service account: Identity creates and updates the users that belong to MediCore accounts",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "${KEYCLOAK_IDENTITY_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "kc-admin-api"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-identity",
+      "enabled": true,
+      "serviceAccountClientId": "identity",
+      "clientRoles": {
+        "realm-management": [
+          "manage-users"
+        ]
+      }
     }
   ],
   "scopeMappings": [
@@ -125,6 +157,16 @@
       ]
     }
   ],
+  "clientScopeMappings": {
+    "realm-management": [
+      {
+        "client": "identity",
+        "roles": [
+          "manage-users"
+        ]
+      }
+    ]
+  },
   "components": {
     "org.keycloak.userprofile.UserProfileProvider": [
       {

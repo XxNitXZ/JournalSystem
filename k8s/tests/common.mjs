@@ -63,10 +63,26 @@ export const TAG = /^[a-z]{6}$/
  * that fail any other rule are never touched and are reported. Returns the counts; prints nothing personal.
  */
 export function cleanupSynthetic({ tag = null, apply }) {
-  const out = execFileSync('kubectl', ['--context', CONTEXT, '-n', NAMESPACE, 'exec', '-i', 'postgres-0', '-c', 'postgres', '--',
+  return parseCleanup(databaseSql(cleanupStatement({ tag, apply })), apply)
+}
+
+/** Runs SQL as the database owner in postgres-0. Callers check the format of every value they put in. */
+function databaseSql(statement) {
+  return execFileSync('kubectl', ['--context', CONTEXT, '-n', NAMESPACE, 'exec', '-i', 'postgres-0', '-c', 'postgres', '--',
     'psql', '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-U', 'medinexus', '-d', 'medinexus_db'],
-  { input: cleanupStatement({ tag, apply }), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
-  return parseCleanup(out, apply)
+  { input: statement, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
+}
+
+/**
+ * Turns a freshly registered synthetic PATIENT into a DOCTOR or STAFF member, in MediCore and in Keycloak. The API can't
+ * do this: registration only makes patients (NIT-1002).
+ */
+export async function makeClinician({ id, email }, role) {
+  if (!SYNTHETIC_EMAIL.test(email) || !/^\d{1,18}$/.test(String(id)) || !['DOCTOR', 'STAFF'].includes(role)) throw new Error('not a synthetic account')
+  const changed = databaseSql(`WITH u AS (UPDATE identity.users SET role = '${role}' WHERE id = ${id} AND email = '${email}'
+    AND given_name = 'Synt' AND role = 'PATIENT' RETURNING 1) SELECT count(*) FROM u;`).trim()
+  if (changed !== '1') throw new Error('the synthetic account was not found')
+  await setKeycloakRole(email, role)
 }
 
 /** The SQL of cleanupSynthetic (exported for its tests). */
@@ -121,14 +137,103 @@ export function parseCleanup(out, apply) {
   return { ...result, tags, applied: apply }
 }
 
-// JWT_SECRET from k8s/secrets.env (or MEDICORE_SECRETS_FILE): used only to sign an expired and a service token for the
-// negative tests. The value is never printed.
-export function jwtSecret() {
+// A value from k8s/secrets.env (or MEDICORE_SECRETS_FILE). Never printed.
+function secret(key) {
   const file = process.env.MEDICORE_SECRETS_FILE || join(K8S_DIR, 'secrets.env')
   if (!existsSync(file)) fatal(`${file} not found; run the deploy script first`)
-  const line = readFileSync(file, 'utf8').split(/\r?\n/).find((l) => l.startsWith('JWT_SECRET='))
-  if (!line || line.length <= 'JWT_SECRET='.length) fatal(`JWT_SECRET is missing in ${file}`)
-  return line.slice('JWT_SECRET='.length)
+  const line = readFileSync(file, 'utf8').split(/\r?\n/).find((l) => l.startsWith(`${key}=`))
+  if (!line || line.length <= key.length + 1) fatal(`${key} is missing in ${file}`)
+  return line.slice(key.length + 1)
+}
+
+/** Used only to sign an expired and a service token for the negative tests. */
+export const jwtSecret = () => secret('JWT_SECRET')
+
+// ---------------------------------------------------------------- the synthetic accounts' Keycloak users (NIT-1002)
+
+/** Calls Keycloak's admin API as Identity's own client, which may only manage users. */
+async function keycloakAdmin() {
+  const base = 'http://localhost/auth'
+  const answer = await fetch(`${base}/realms/medicore/protocol/openid-connect/token`, { method: 'POST',
+    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: 'identity', client_secret: secret('KEYCLOAK_IDENTITY_SECRET') }) })
+  if (!answer.ok) throw new Error(`Keycloak refused the client "identity" (HTTP ${answer.status}): import the realm again, see docs/kubernetes.md §13`)
+  const { access_token: token } = await answer.json()
+  return async (method, path, body) => {
+    const res = await fetch(`${base}/admin/realms/medicore${path}`, { method,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body) })
+    if (!res.ok) throw new Error(`Keycloak answered HTTP ${res.status} to ${method} ${path.replace(/\?.*/, '')}`)
+    const text = await res.text()
+    return text ? JSON.parse(text) : null
+  }
+}
+
+const SYNTHETIC_EMAIL = /^k8s-([a-z]{6})-(pa|pb|doc|staff)@example\.test$/
+
+/** The Keycloak user of a synthetic account; null if there is none. Refuses any other address. */
+async function syntheticUser(admin, email) {
+  if (!SYNTHETIC_EMAIL.test(email)) throw new Error('not a synthetic account')
+  const users = await admin('GET', `/users?exact=true&briefRepresentation=false&email=${encodeURIComponent(email)}`)
+  return users[0] ?? null
+}
+
+/** What Keycloak knows about a synthetic account: `{ accountId, roles }`, or null. */
+export async function keycloakAccount(email) {
+  const admin = await keycloakAdmin()
+  const user = await syntheticUser(admin, email)
+  if (!user) return null
+  const roles = await admin('GET', `/users/${user.id}/role-mappings/realm`)
+  return { accountId: user.attributes?.account_id?.[0],
+    roles: roles.map((r) => r.name).filter((name) => ['PATIENT', 'DOCTOR', 'STAFF'].includes(name)) }
+}
+
+/** Gives a synthetic account DOCTOR or STAFF instead of PATIENT in Keycloak, like an administrator does by hand. */
+export async function setKeycloakRole(email, role) {
+  const admin = await keycloakAdmin()
+  const user = await syntheticUser(admin, email)
+  if (!user) throw new Error('the synthetic account has no Keycloak user')
+  const path = `/users/${user.id}/role-mappings/realm`
+  const wanted = (await admin('GET', `${path}/available`)).filter((r) => r.name === role)
+  if (wanted.length !== 1) throw new Error(`the role ${role} is not available in Keycloak`)
+  await admin('DELETE', path, (await admin('GET', path)).filter((r) => r.name === 'PATIENT'))
+  await admin('POST', path, wanted)
+}
+
+/** Sets or removes (null) the linked FHIR patient of a synthetic account in Keycloak. */
+export async function setKeycloakPatient(email, patientId) {
+  const admin = await keycloakAdmin()
+  const user = await syntheticUser(admin, email)
+  if (!user) throw new Error('the synthetic account has no Keycloak user')
+  const attributes = { ...user.attributes }
+  if (patientId === null) delete attributes.fhirPatientId
+  else attributes.fhirPatientId = [patientId]
+  await admin('PUT', `/users/${user.id}`, { ...user, attributes })
+}
+
+/**
+ * Deletes the Keycloak users of synthetic accounts that are no longer in MediCore's database, so call it after
+ * cleanupSynthetic. The same strict rules: the address pattern (of one run, or of every run with `tag` null) and the
+ * first name "Synt". Returns how many it deleted.
+ */
+export async function cleanupKeycloak({ tag = null }) {
+  if (tag !== null && !TAG.test(tag)) throw new Error('invalid run tag')
+  const admin = await keycloakAdmin()
+  const found = await admin('GET', `/users?briefRepresentation=false&max=1000&search=${encodeURIComponent(`k8s-${tag ? `${tag}-` : ''}`)}`)
+  const users = found.filter((user) => {
+    const match = SYNTHETIC_EMAIL.exec(user.email ?? '')
+    return match && (tag === null || match[1] === tag) && user.firstName === 'Synt'
+      && /^\d{1,18}$/.test(user.attributes?.account_id?.[0] ?? '')
+  })
+  if (users.length === 0) return 0
+  const ids = users.map((user) => user.attributes.account_id[0])
+  const kept = new Set(databaseSql(`SELECT id FROM identity.users WHERE id IN (${ids.join(',')});`).split(/\s+/))
+  let deleted = 0
+  for (const user of users) {
+    if (kept.has(user.attributes.account_id[0])) continue
+    await admin('DELETE', `/users/${user.id}`)
+    deleted++
+  }
+  return deleted
 }
 
 export function checker() {

@@ -1,10 +1,10 @@
 export const roles = ['PATIENT', 'DOCTOR', 'STAFF'] as const
 export type Role = (typeof roles)[number]
 
+/** Creates a PATIENT account; Identity gives no other role here. */
 export interface RegistrationRequest {
   email: string
   password: string
-  role: Role
   /** First name; required for every new account. */
   givenName: string
   /** Last name; required for every new account. */
@@ -26,8 +26,3 @@ export interface UserDto {
 }
 
 export type RegistrationResponse = UserDto
-
-export interface LoginRequest {
-  email: string
-  password: string
-}

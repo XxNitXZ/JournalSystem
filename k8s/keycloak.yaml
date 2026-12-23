@@ -76,6 +76,10 @@ spec:
             - name: KC_BOOTSTRAP_ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef: { name: medicore-secrets, key: KEYCLOAK_ADMIN_PASSWORD }
+            # Fills in ${KEYCLOAK_IDENTITY_SECRET} in the realm file when the realm is imported.
+            - name: KEYCLOAK_IDENTITY_SECRET
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: KEYCLOAK_IDENTITY_SECRET }
             - name: KC_HOSTNAME
               value: http://localhost/auth
             # Calls from inside the cluster get addresses with the host they used (http://keycloak:8080).

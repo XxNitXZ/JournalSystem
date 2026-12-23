@@ -39,20 +39,20 @@ Shared code (JWT verification, error DTO, FHIR client config) goes in the `commo
 
 ## 2. Endpoints
 
-All paths are unchanged from Lab 1, so MediPortal keeps working. Every path in this table is called by MediPortal
-today, except `/v3/api-docs` and `/swagger-ui`.
+All paths are unchanged from Lab 1. MediPortal calls every path in this table today, except `/v3/api-docs`,
+`/swagger-ui` and the old `/api/auth/login` and `/api/auth/logout` (NIT-1001; removed in NIT-1021).
 
 ### Identity
 
 | Method | Path | Roles | Lab 1 controller |
 |---|---|---|---|
-| POST | `/api/auth/register` | public | `RegistrationController` |
+| POST | `/api/auth/register` | public | `RegistrationController`; always a PATIENT, with a Keycloak user (NIT-1002) |
 | POST | `/api/auth/login` | public | `AuthenticationController` |
 | POST | `/api/auth/logout` | authenticated | Spring Security logout filter (`SecurityConfig`) |
 | GET | `/api/auth/me` | authenticated | `AuthenticationController` |
 | GET | `/api/auth/csrf` | public | `AuthenticationController`, **removed**: unused since JWT auth (NIT-327), deleted from Identity with MediPortal's last call (NIT-338) |
 | GET, PATCH | `/api/auth/profile` | authenticated | `ProfileController` |
-| POST | `/api/auth/password` | authenticated | `ProfileController` |
+| POST | `/api/auth/password` | authenticated | `ProfileController`, **removed** in NIT-1002: the password is changed on Keycloak's page |
 | GET | `/api/journal-access/me` | PATIENT | `JournalAccessController` |
 | POST | `/api/journal-access/me/request` | PATIENT | `JournalAccessController` |
 | GET | `/api/journal-access-requests` | DOCTOR | `JournalAccessController` |
@@ -285,8 +285,9 @@ kubectl port-forward svc/identity 8091:8080
 So that the browser sees one origin in dev too, MediPortal's Vite dev server (`npm run dev`) and `vite preview` forward
 `/api/*` with the same prefixes as the Ingress (NIT-338, `MediPortal/apiProxy.ts`). `apiClient.ts` uses relative
 paths (`/api/...`); there is no `VITE_API_BASE_URL` or `http://localhost:8080` any more, and MediPortal no longer
-needs the monolith. One origin means the `SameSite=Strict` token cookie goes with every call and no CORS is involved
-(Clinical and Messaging have no CORS configuration at all).
+needs the monolith. One origin means that no CORS is involved (Clinical and Messaging have no CORS configuration at
+all). Keycloak is not forwarded: the browser opens it at its own address (`VITE_KEYCLOAK_URL`, default
+`http://localhost/auth`, the cluster's).
 
 | Prefix | → |
 |---|---|
@@ -329,7 +330,7 @@ Every service accepts two kinds of user token while the login moves to Keycloak 
 
 | | Keycloak's token (US-04.01) | MediCore's own token (Lab 2) |
 |---|---|---|
-| Used by | nobody yet; MediPortal from NIT-1001 | the login today, and service calls until NIT-1005 |
+| Used by | MediPortal (NIT-1001) | the API tests' login until NIT-1021, and service calls until NIT-1005 |
 | Sent as | `Authorization: Bearer` | cookie `medicore_token`; service tokens as `Authorization: Bearer` |
 | Signed with | RS256, Keycloak's private key | HS256, the shared `JWT_SECRET` |
 | Issuer | `http://localhost/auth/realms/medicore` | `medicore` |
@@ -373,7 +374,51 @@ to 4 hours; a service that has none yet answers 401 and logs a warning.
 and a profile change, but only for someone who signed in with that cookie. Otherwise a Keycloak user would have a second
 login that signing out of Keycloak doesn't end.
 
+### Login, registration and account changes (US-03.02: NIT-1001, NIT-1002)
+
+**Login.** MediPortal (`src/features/auth/keycloak.ts`, library `keycloak-js`) sends the browser to Keycloak's page,
+where the user types the password. Keycloak sends it back with a one-time code, and MediPortal exchanges the code for
+tokens. PKCE ties the code to the browser that started the login, so a stolen code is useless. MediPortal then asks
+Identity's `GET /api/auth/me` which account and role it is.
+
+- **The token is only in memory**, never in web storage or a cookie. After a reload a hidden frame
+  (`public/silent-check-sso.html`) gets a new one, as long as Keycloak's session lasts (30 minutes without use, at most
+  10 hours).
+- `apiClient.ts` adds `Authorization: Bearer` to **every** call and renews the token first if it is valid for less than
+  30 seconds. Cookies are never sent, so CSRF is not possible.
+- **Images** are fetched the same way and shown from memory (`StoredImage.tsx`), because an `<img src>` can't carry a
+  token. Thumbnails still load only when they come into view.
+- A login without a MediCore account (no `account_id`) gets a clear message and can only sign out.
+
+**Registration.** Our form stays, because it asks for the personnummer. Identity saves the account, creates the Keycloak
+user with the same `account_id` and the role PATIENT, and commits last. If Keycloak fails nothing is saved; if the
+transaction is rolled back the Keycloak user is deleted. One gap is left: if the database connection breaks during the
+commit itself, Identity can't know the result. It logs an error and keeps the login, and a new registration with the same
+address replaces a login without an account. The patient then signs in once at Keycloak, with the e-mail filled in. The
+form can't create a DOCTOR or STAFF account (400); [kubernetes.md §13](kubernetes.md) shows how to make one by hand.
+
+**Account changes.**
+
+| Change | Where |
+|---|---|
+| Password | Keycloak's own page, opened from the account page. MediPortal and Identity never see the new password |
+| E-mail | Our form. Identity updates the account and Keycloak together. Needs a login from the last 5 minutes (`auth_time` in the token), else 403 `RECENT_LOGIN_REQUIRED` and MediPortal asks for the password again |
+| Phone | Our form, only in MediCore |
+
+**Logout** ends Keycloak's session, so nobody can continue in that browser without the password. An access token copied
+before that works until it expires, at most 5 minutes.
+
+**Identity's own login at Keycloak** (`keycloak/KeycloakUsers.java`) is the client `identity` with a secret. It may
+manage the realm's users, not its settings.
+
+**Not done yet:** a journal approval doesn't reach Keycloak, so a patient who signs in there gets no `fhirPatientId` and
+can't open the journal (NIT-1020). Accounts from before Keycloak have no Keycloak user, and the old login and its
+password hashes still exist (NIT-1021). Until then a password changed in Keycloak doesn't change the old login's.
+
 ### MediCore's own tokens (JWT cookie and service tokens)
+
+The cookie is only used by the API tests now; MediPortal signs in through Keycloak (above).
+
 
 Implemented in the monolith first (NIT-327), in the self-contained package `com.medinexus.medicore.security.jwt`,
 which NIT-788 moved into the shared `services/common` module, so every Spring service verifies tokens the same way. Node
@@ -420,7 +465,7 @@ fixed test-only key in `services/monolith/src/test/resources/config/application.
 
 **CSRF.** No CSRF tokens. The browser never sends a `SameSite=Strict` cookie on a request started by another site,
 and behind the Ingress (and the Vite proxy in dev, §8) the frontend and the API share one origin. MediPortal sends no
-CSRF token, and Identity's old `GET /api/auth/csrf` no-op was removed in NIT-338 (the monolith keeps its copy).
+cookie and no CSRF token, and Identity's old `GET /api/auth/csrf` no-op was removed in NIT-338 (the monolith keeps its copy).
 
 **Trade-offs (accepted for Lab 2)**
 

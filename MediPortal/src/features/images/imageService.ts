@@ -31,15 +31,15 @@ export function saveAnnotatedImage(originalId: string, png: Blob, idempotencyKey
     { ...options, headers: { ...options.headers, 'Idempotency-Key': idempotencyKey } })
 }
 
-/** The bytes of an image, for the editor (same origin, so the session cookie is sent and the canvas stays usable). */
+/**
+ * The bytes of an image. An <img src> can't send the access token, so the gallery, the preview and the editor all fetch
+ * them; MediCore checks access on every request and answers with Cache-Control: private, no-store.
+ */
 export function fetchImageBytes(id: string, options: ApiRequestOptions = {}): Promise<Blob> {
   return apiGetBlob(imageUrl(id), options)
 }
 
-/**
- * The address of an image's bytes, for <img src>. Same origin, so the browser sends the session cookie; MediCore
- * checks access on every request and answers with Cache-Control: private, no-store.
- */
+/** The address of an image's bytes. */
 export function imageUrl(id: string): string {
   return `/api/images/${encodeURIComponent(id)}`
 }

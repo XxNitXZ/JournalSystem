@@ -2,8 +2,8 @@ import type { ProxyOptions } from 'vite'
 
 /**
  * Where the Vite dev server and `vite preview` forward MediPortal's API calls (NIT-338): the same path prefixes as the
- * Kubernetes Ingress (docs/architecture.md §8). The browser only ever talks to MediPortal's own origin, so the JWT
- * cookie (HttpOnly, SameSite=Strict, Path=/) goes with every API call and no CORS is needed.
+ * Kubernetes Ingress (docs/architecture.md §8). API calls only ever go to MediPortal's own origin, so no CORS
+ * is needed. Keycloak is not forwarded: the browser opens it at its own address (src/features/auth/keycloak.ts).
  *
  * Every rule matches whole path segments: `/api/journal-access` matches `/api/journal-access/me` but not
  * `/api/journal-access-requests` (its own rule), and `/api/patientsx` matches nothing. Paths that no rule matches,
@@ -47,8 +47,7 @@ export function serviceFor(url: string): ServiceName | null {
 
 /**
  * The proxy table for `server.proxy` and `preview.proxy`. Blank or missing overrides fall back to the local ports.
- * The Host header and cookies are passed through unchanged: the services set the token cookie without a Domain, so the
- * browser keeps it for MediPortal's host.
+ * The Host and Authorization headers are passed through unchanged.
  */
 export function apiProxy(overrides: Partial<Record<ServiceName, string | undefined>> = {}): Record<string, ProxyOptions> {
   const target = (service: ServiceName) => overrides[service]?.trim() || DEFAULT_SERVICE_URLS[service]

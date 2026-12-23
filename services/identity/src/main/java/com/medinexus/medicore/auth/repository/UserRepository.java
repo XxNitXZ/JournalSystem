@@ -46,12 +46,6 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("UPDATE User u SET u.phoneNumber = :phoneNumber WHERE u.id = :accountId")
     int updatePhoneNumber(@Param("accountId") Long accountId, @Param("phoneNumber") String phoneNumber);
 
-    /** Changes only the password hash of one account; returns the number of updated rows (0 or 1). */
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Transactional
-    @Query("UPDATE User u SET u.passwordHash = :passwordHash WHERE u.id = :accountId")
-    int updatePasswordHash(@Param("accountId") Long accountId, @Param("passwordHash") String passwordHash);
-
     @Modifying(clearAutomatically = true)
     @Transactional
     @Query("""

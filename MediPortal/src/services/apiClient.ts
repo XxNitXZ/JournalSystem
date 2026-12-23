@@ -3,16 +3,34 @@
  * fetch API.
  *
  * - Relative paths (`/api/...`) on MediPortal's own origin. The Vite dev server
- *   and `vite preview` forward them to Identity, Clinical or Messaging
- *   (apiProxy.ts); in Kubernetes the Ingress does the same
- *   (docs/architecture.md §8). With one origin the JWT cookie (HttpOnly,
- *   SameSite=Strict) goes with every call and no CORS is involved.
- * - No CSRF token: the services don't use one; the SameSite=Strict cookie
- *   protects state-changing requests (docs/architecture.md §9).
+ *   and `vite preview` forward them to the services (apiProxy.ts); in
+ *   Kubernetes the Ingress does the same (docs/architecture.md §8).
+ * - Every call carries the access token from Keycloak as
+ *   `Authorization: Bearer` (NIT-1001). Cookies are never sent, so there is
+ *   nothing for another site to misuse and no CSRF token.
  * - Non-2xx responses are rejected with an ApiError.
  * - Network failures (backend down, abort) are not caught: the original error
  *   from fetch is propagated to the caller.
  */
+
+/** Gives the access token for a call, or null when nobody is signed in. */
+export type TokenProvider = () => Promise<string | null>
+
+let tokenProvider: TokenProvider | null = null
+
+/** Set once by AuthProvider; this file knows nothing about Keycloak. */
+export function setTokenProvider(provider: TokenProvider | null): void {
+  tokenProvider = provider
+}
+
+/** The one place that calls fetch, so that no call can forget the token. */
+async function send(url: string, init: RequestInit & { headers: Record<string, string> }): Promise<Response> {
+  const token = tokenProvider ? await tokenProvider() : null
+  const headers = Object.fromEntries(Object.entries(init.headers)
+    .filter(([name]) => name.toLowerCase() !== 'authorization'))
+  if (token) headers.Authorization = `Bearer ${token}`
+  return fetch(url, { ...init, credentials: 'omit', headers })
+}
 
 /** Requests are relative to MediPortal's origin, so the base is empty; kept so callers and tests can build full URLs. */
 export const API_BASE_URL = ''
@@ -53,13 +71,11 @@ export interface ApiRequestOptions {
   headers?: Record<string, string>
 }
 
-
 export async function apiGet<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const url = `${API_BASE_URL}${path}`
 
-  const response = await fetch(url, {
+  const response = await send(url, {
     method: 'GET',
-    credentials: 'include',
     headers: { Accept: 'application/json' },
     signal: options.signal,
   })
@@ -71,10 +87,10 @@ export async function apiGet<T>(path: string, options: ApiRequestOptions = {}): 
   return (await response.json()) as T
 }
 
-/** Reads a binary resource (e.g. image bytes) with the same credentials and errors as apiGet. */
+/** Reads a binary resource (e.g. image bytes) with the same token and errors as apiGet. */
 export async function apiGetBlob(path: string, options: ApiRequestOptions = {}): Promise<Blob> {
   const url = `${API_BASE_URL}${path}`
-  const response = await fetch(url, { method: 'GET', credentials: 'include', signal: options.signal })
+  const response = await send(url, { method: 'GET', headers: {}, signal: options.signal })
   if (!response.ok) {
     throw await apiError(response, url)
   }
@@ -100,9 +116,8 @@ export async function apiPostForm<T>(path: string, form: FormData, options: ApiR
   const url = `${API_BASE_URL}${path}`
   const headers = Object.fromEntries(Object.entries(options.headers ?? {})
     .filter(([name]) => name.toLowerCase() !== 'content-type'))
-  const response = await fetch(url, {
+  const response = await send(url, {
     method: 'POST',
-    credentials: 'include',
     headers: { ...headers, Accept: 'application/json' },
     body: form,
     signal: options.signal,
@@ -115,9 +130,8 @@ export async function apiPostForm<T>(path: string, form: FormData, options: ApiR
 
 async function sendJson<T>(method: 'POST' | 'PATCH', path: string, body: unknown, options: ApiRequestOptions): Promise<T> {
   const url = `${API_BASE_URL}${path}`
-  const response = await fetch(url, {
+  const response = await send(url, {
     method,
-    credentials: 'include',
     headers: { ...options.headers, Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     signal: options.signal,

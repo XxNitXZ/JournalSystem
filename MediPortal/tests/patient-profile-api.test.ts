@@ -23,7 +23,7 @@ test('patient profile API and error messages', async (context) => {
       const controller = new AbortController()
       globalThis.fetch = async (url, options) => {
         calls.push(`${options?.method} ${url}`)
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         assert.equal(options?.signal, controller.signal)
         return new Response(JSON.stringify(profile))
       }

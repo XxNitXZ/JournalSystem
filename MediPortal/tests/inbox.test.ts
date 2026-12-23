@@ -18,7 +18,7 @@ test('clinician inbox API, view, access and stale requests', async (context) => 
       const controller = new AbortController()
       globalThis.fetch = async (url, options) => {
         calls.push(`${options?.method} ${url}`)
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         assert.equal(options?.signal, controller.signal)
         assert.equal(options?.body, undefined)
         return new Response(JSON.stringify(String(url).endsWith('/42') ? [] : inbox))

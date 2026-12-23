@@ -3,6 +3,9 @@ package com.medinexus.medicore.auth.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.times;
@@ -21,12 +24,17 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.client.ResourceAccessException;
 
 import com.medinexus.medicore.auth.dto.UserDto;
 import com.medinexus.medicore.auth.entity.Role;
 import com.medinexus.medicore.auth.entity.User;
 import com.medinexus.medicore.auth.repository.UserRepository;
 import com.medinexus.medicore.config.PasswordEncoderConfig;
+import com.medinexus.medicore.keycloak.KeycloakUserExistsException;
+import com.medinexus.medicore.keycloak.KeycloakUsers;
 
 class RegistrationServiceTest {
 
@@ -34,17 +42,21 @@ class RegistrationServiceTest {
     private static final String PERSONNUMMER = "182003151236";
 
     private final UserRepository repository = mock(UserRepository.class);
+    private final KeycloakUsers keycloak = mock(KeycloakUsers.class);
     private final PasswordEncoder encoder = new PasswordEncoderConfig().passwordEncoder();
-    private final RegistrationService service = new RegistrationService(repository, encoder);
+    private final RegistrationService service = new RegistrationService(repository, encoder, keycloak);
+
+    /** Like the database: gives the account an id. */
+    private static User saved(org.mockito.invocation.InvocationOnMock call) {
+        User account = call.getArgument(0);
+        ReflectionTestUtils.setField(account, "id", 42L);
+        return account;
+    }
 
     @ParameterizedTest
     @EnumSource(Role.class)
     void registersAccountWithExplicitRole(Role role) {
-        when(repository.saveAndFlush(any(User.class))).thenAnswer(invocation -> {
-            User saved = invocation.getArgument(0);
-            ReflectionTestUtils.setField(saved, "id", 42L);
-            return saved;
-        });
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
 
         UserDto user = service.register("patient@example.com", "a secure password", role, "Anna", "Testsson", PERSONNUMMER);
 
@@ -62,7 +74,7 @@ class RegistrationServiceTest {
         PasswordEncoder unusedEncoder = mock(PasswordEncoder.class);
         when(repository.existsByEmail("patient@example.com")).thenReturn(true);
 
-        assertThatThrownBy(() -> new RegistrationService(repository, unusedEncoder)
+        assertThatThrownBy(() -> new RegistrationService(repository, unusedEncoder, keycloak)
                 .register("patient@example.com", "a secure password", Role.PATIENT, "Anna", "Testsson", PERSONNUMMER))
                 .isInstanceOf(DuplicateKeyException.class);
 
@@ -73,7 +85,7 @@ class RegistrationServiceTest {
 
     @Test
     void storesSaltedBcryptHashesInsteadOfPlaintext() {
-        when(repository.saveAndFlush(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
 
         service.register("first@example.com", "a secure password", Role.PATIENT, "Anna", "Testsson", PERSONNUMMER);
         service.register("second@example.com", "a secure password", Role.PATIENT, "Anna", "Testsson", PERSONNUMMER);
@@ -128,7 +140,7 @@ class RegistrationServiceTest {
 
     @Test
     void stripsNamesAndAcceptsOneHundredCharactersIncludingNonAsciiLetters() {
-        when(repository.saveAndFlush(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
         // 100 code points, some outside the Basic Multilingual Plane (two UTF-16 units each).
         String longGiven = "Å".repeat(98) + "𝒜𝒜";
         String longFamily = "ö".repeat(100);
@@ -146,7 +158,7 @@ class RegistrationServiceTest {
 
     @Test
     void acceptsCompoundNames() {
-        when(repository.saveAndFlush(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
         UserDto user = service.register("patient@example.com", "a secure password", Role.PATIENT,
                 "Anna-Karin Maria", "von Testsson-Ödberg", PERSONNUMMER);
         assertThat(user.givenName()).isEqualTo("Anna-Karin Maria");
@@ -171,7 +183,7 @@ class RegistrationServiceTest {
 
     @Test
     void acceptsPasswordAtBcryptByteLimit() {
-        when(repository.saveAndFlush(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
         String password = "é".repeat(36);
 
         service.register("patient@example.com", password, Role.PATIENT, "Anna", "Testsson", PERSONNUMMER);
@@ -196,7 +208,7 @@ class RegistrationServiceTest {
     @ParameterizedTest
     @EnumSource(Role.class)
     void everyRoleRegistersWithANormalizedPersonnummer(Role role) {
-        when(repository.saveAndFlush(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
         service.register("patient@example.com", "a secure password", role, "Anna", "Testsson", " 18200315-1236 ");
         ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
         verify(repository).saveAndFlush(saved.capture());
@@ -207,7 +219,7 @@ class RegistrationServiceTest {
     @EnumSource(Role.class)
     void aFictionalPersonnummerWithAWrongLuhnCheckDigitIsAcceptedForEveryRole(Role role) {
         // 2004-12-20 is a real past date; the check digit of 200412201971 is wrong (it would be 2), which is irrelevant.
-        when(repository.saveAndFlush(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
         service.register("patient@example.com", "a secure password", role, "Anna", "Testsson", "20041220-1971");
         ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
         verify(repository).saveAndFlush(saved.capture());
@@ -219,7 +231,7 @@ class RegistrationServiceTest {
     @ParameterizedTest
     @EnumSource(Role.class)
     void anOptionalPhoneNumberIsStoredNormalizedForEveryRole(Role role) {
-        when(repository.saveAndFlush(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
         UserDto user = service.register("patient@example.com", "a secure password", role, "Anna", "Testsson",
                 PERSONNUMMER, " +46 (0)70-123 45.67 ");
         ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
@@ -231,7 +243,7 @@ class RegistrationServiceTest {
 
     @Test
     void thePhoneNumberIsOptional() {
-        when(repository.saveAndFlush(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
         for (String none : new String[] {null, "", "   "}) {
             service.register("patient@example.com", "a secure password", Role.PATIENT, "Anna", "Testsson",
                     PERSONNUMMER, none);
@@ -256,11 +268,7 @@ class RegistrationServiceTest {
 
     @Test
     void theRegisteredAccountDoesNotExposeThePersonnummer() {
-        when(repository.saveAndFlush(any(User.class))).thenAnswer(invocation -> {
-            User saved = invocation.getArgument(0);
-            ReflectionTestUtils.setField(saved, "id", 42L);
-            return saved;
-        });
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
         UserDto user = service.register("patient@example.com", "a secure password", Role.PATIENT, "Anna", "Testsson",
                 PERSONNUMMER);
         assertThat(user.toString()).doesNotContain(PERSONNUMMER);
@@ -306,5 +314,75 @@ class RegistrationServiceTest {
         when(repository.existsByPersonnummer(PERSONNUMMER)).thenReturn(true);
         assertThatThrownBy(() -> service.register("patient@example.com", "a secure password", Role.PATIENT, "Anna",
                 "Testsson", PERSONNUMMER)).isInstanceOf(DuplicateKeyException.class);
+    }
+
+    // --- The Keycloak user (NIT-1002) ---
+
+    private UserDto registerAnna() {
+        return service.register("Anna@Example.com", "a secure password", Role.PATIENT, " Anna ", "Testsson", PERSONNUMMER);
+    }
+
+    /** Runs the registration as Spring does, in a transaction that ends with the given status. */
+    private void inTransaction(int status, Runnable work) {
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            work.run();
+        } finally {
+            var synchronizations = TransactionSynchronizationManager.getSynchronizations();
+            TransactionSynchronizationManager.clearSynchronization();
+            synchronizations.forEach(synchronization -> synchronization.afterCompletion(status));
+        }
+    }
+
+    @Test
+    void theKeycloakUserIsCreatedForTheSavedAccountWithTheSameData() {
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
+        inTransaction(TransactionSynchronization.STATUS_COMMITTED, this::registerAnna);
+        var order = org.mockito.Mockito.inOrder(repository, keycloak);
+        order.verify(repository).saveAndFlush(any(User.class));
+        order.verify(keycloak).create(eq(42L), eq("anna@example.com"), eq("a secure password"), eq(Role.PATIENT),
+                eq("Anna"), eq("Testsson"), any());
+        verifyNoMoreInteractions(keycloak);
+    }
+
+    @Test
+    void nothingIsSentToKeycloakForARejectedRegistration() {
+        when(repository.existsByEmail("anna@example.com")).thenReturn(true);
+        assertThatThrownBy(this::registerAnna).isInstanceOf(DuplicateKeyException.class);
+        verifyNoInteractions(keycloak);
+    }
+
+    @Test
+    void anAddressThatOnlyKeycloakKnowsIsADuplicateToo() {
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
+        doThrow(new KeycloakUserExistsException()).when(keycloak)
+                .create(anyLong(), any(), any(), any(), any(), any(), any());
+        assertThatThrownBy(this::registerAnna).isInstanceOf(DuplicateKeyException.class)
+                .hasMessage("Email is already registered");
+    }
+
+    @Test
+    void aKeycloakFailureFailsTheRegistrationAndRemovesAHalfCreatedUser() {
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
+        ResourceAccessException timeout = new ResourceAccessException("timeout");
+        doThrow(timeout).when(keycloak).create(anyLong(), any(), any(), any(), any(), any(), any());
+        assertThatThrownBy(() -> inTransaction(TransactionSynchronization.STATUS_ROLLED_BACK, this::registerAnna))
+                .isSameAs(timeout);
+        verify(keycloak).deleteForAccount(42L);
+    }
+
+    @Test
+    void aRollbackAfterKeycloakRemovesTheUserAndAFailedRemovalHidesNothing() {
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
+        doThrow(new ResourceAccessException("down")).when(keycloak).deleteForAccount(42L);
+        inTransaction(TransactionSynchronization.STATUS_ROLLED_BACK, this::registerAnna);
+        verify(keycloak).deleteForAccount(42L);
+    }
+
+    @Test
+    void anUnknownCommitResultKeepsTheLoginBecauseTheAccountMayExist() {
+        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
+        inTransaction(TransactionSynchronization.STATUS_UNKNOWN, this::registerAnna);
+        verify(keycloak, org.mockito.Mockito.never()).deleteForAccount(anyLong());
     }
 }

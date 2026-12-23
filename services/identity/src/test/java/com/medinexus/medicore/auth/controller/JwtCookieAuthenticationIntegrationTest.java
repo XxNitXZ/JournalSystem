@@ -247,24 +247,12 @@ class JwtCookieAuthenticationIntegrationTest {
     }
 
     @Test
-    void patientRegistrationSignsInWithTheCookie() throws Exception {
+    void registeringDoesNotSignIn() throws Exception {
         when(registrationService.register("user@example.com", PASSWORD, Role.PATIENT, "Anna", "Testsson",
                 "182003151236", null)).thenReturn(new UserDto(42L, "user@example.com", Role.PATIENT, "Anna", "Testsson"));
-        CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
-        try (HttpClient client = browser(cookies)) {
+        try (HttpClient client = browser(new CookieManager(null, CookiePolicy.ACCEPT_ALL))) {
             assertThat(mediPortalPost(client, "/api/auth/register", registration(Role.PATIENT)).statusCode())
                     .isEqualTo(201);
-            assertThat(me(client).statusCode()).isEqualTo(200);
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = Role.class, names = {"DOCTOR", "STAFF"})
-    void clinicalRolesMustStillSignInManually(Role role) throws Exception {
-        when(registrationService.register("user@example.com", PASSWORD, role, "Anna", "Testsson", "182003151236", null))
-                .thenReturn(new UserDto(43L, "user@example.com", role));
-        try (HttpClient client = browser(new CookieManager(null, CookiePolicy.ACCEPT_ALL))) {
-            assertThat(mediPortalPost(client, "/api/auth/register", registration(role)).statusCode()).isEqualTo(201);
             assertThat(me(client).statusCode()).isEqualTo(401);
         }
     }

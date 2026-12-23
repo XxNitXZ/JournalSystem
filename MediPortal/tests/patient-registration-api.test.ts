@@ -23,7 +23,7 @@ test('patient registration API and error messages', async (context) => {
       const calls: string[] = []
       globalThis.fetch = async (url, options) => {
         calls.push(`${options?.method} ${url}`)
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         assert.equal(url, `${API_BASE_URL}/api/patients`)
         assert.deepEqual(options?.headers, { Accept: 'application/json', 'Content-Type': 'application/json' })
         assert.deepEqual(JSON.parse(String(options?.body)), request)

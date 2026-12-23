@@ -7,19 +7,18 @@ import FormField from '../../components/ui/FormField.tsx'
 import LoadingState from '../../components/ui/LoadingState.tsx'
 import { useAuth } from './AuthContext.ts'
 import { registrationErrorMessage } from './registrationErrorMessage.ts'
-import { registerAccount } from './registrationService.ts'
-import { dashboardPath, roleLabels } from './roleLabels.ts'
-import { roles, type Role } from './types.ts'
+import { registerUser } from './registrationService.ts'
+import { dashboardPath } from './roleLabels.ts'
 import { validateAccountNames, validateAccountPersonnummer, validateRegistration } from './validation.ts'
 import { normalizePersonnummer } from '../patientmanagement/personnummer.ts'
 import { INVALID_PHONE_NUMBER, normalizePhoneNumber, PHONE_NUMBER_HINT } from './phoneNumber.ts'
-import { accountFirstName } from './accountName.ts'
 
+/** Creates a patient account, then opens Keycloak's login page with the e-mail address filled in. */
 function RegistrationForm() {
-  const { user, loading, error: sessionError, acceptSession } = useAuth()
+  const { user, loading, error: sessionError, signIn } = useAuth()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const [success, setSuccess] = useState('')
+  const [created, setCreated] = useState(false)
   const submitting = useRef(false)
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -30,35 +29,29 @@ function RegistrationForm() {
     const email = String(fields.get('email') ?? '')
     const password = String(fields.get('password') ?? '')
     const confirmation = String(fields.get('confirmation') ?? '')
-    const role = String(fields.get('role') ?? '')
     const givenName = String(fields.get('givenName') ?? '')
     const familyName = String(fields.get('familyName') ?? '')
     const personnummer = String(fields.get('personnummer') ?? '')
     const phone = normalizePhoneNumber(String(fields.get('phoneNumber') ?? ''))
-    setSuccess('')
     const validationError = validateAccountNames(givenName, familyName)
       ?? validateAccountPersonnummer(personnummer)
       ?? (phone.ok ? null : INVALID_PHONE_NUMBER)
-      ?? validateRegistration(email, password, confirmation, role)
+      ?? validateRegistration(email, password, confirmation)
     setError(validationError ?? '')
     if (validationError) return
 
     submitting.current = true
     setPending(true)
     try {
-      const { account, session } = await registerAccount({
-        email, password, role: role as Role, givenName: givenName.trim(), familyName: familyName.trim(),
+      const account = await registerUser({
+        email, password, givenName: givenName.trim(), familyName: familyName.trim(),
         personnummer: normalizePersonnummer(personnummer) ?? personnummer.trim(),
         phoneNumber: phone.ok ? phone.value : null,
       })
       form.reset()
-      if (session) {
-        // PATIENT accounts are signed in by MediCore; the session update redirects to the dashboard.
-        acceptSession(session)
-        return
-      }
-      const name = accountFirstName(account)
-      setSuccess(`${name ? `Thank you, ${name}. ` : ''}Your ${roleLabels[account.role].toLowerCase()} account has been created. Sign in to continue.`)
+      setCreated(true)
+      // Leaves the page. If that fails the account still exists, and the link below leads to the sign-in page.
+      await signIn({ loginHint: account.email }).catch(() => {})
     } catch (failure: unknown) {
       setError(registrationErrorMessage(failure))
     } finally {
@@ -75,7 +68,7 @@ function RegistrationForm() {
     <AuthLayout titleId="register-title">
       <div>
         <h1 id="register-title">Create an account</h1>
-        <p className="auth__lead">Create your MediCore account. All fields except the phone number are required.</p>
+        <p className="auth__lead">Create your patient account. All fields except the phone number are required.</p>
       </div>
       <form className="form" onSubmit={submit} aria-busy={pending} noValidate>
         <fieldset disabled={pending}>
@@ -109,22 +102,15 @@ function RegistrationForm() {
           <FormField htmlFor="register-confirmation" label="Confirm password">
             <input id="register-confirmation" name="confirmation" type="password" autoComplete="new-password" required />
           </FormField>
-          <FormField htmlFor="register-role" label="Account type" hintId="role-help"
-            hint="Patients are signed in right away. Doctors and staff sign in after creating their account.">
-            <select id="register-role" name="role" defaultValue="" aria-describedby="role-help" required>
-              <option value="" disabled>Select an account type</option>
-              {roles.map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}
-            </select>
-          </FormField>
           <button className="btn btn--primary btn--block" type="submit">
             <UserPlus size={18} aria-hidden="true" />
-            {pending ? 'Creating account…' : 'Create account'}
+            {!pending ? 'Create account' : created ? 'Opening the sign-in page…' : 'Creating account…'}
           </button>
         </fieldset>
       </form>
       <Alert tone="error" role="alert">{error}</Alert>
       <Alert tone="success" role="status">
-        {success && <>{success} <Link to="/login">Sign in</Link></>}
+        {created && <>Your account has been created. Sign in once to continue. <Link to="/login">Sign in</Link></>}
       </Alert>
       <p className="form__footer">Already have an account? <Link to="/login">Sign in</Link></p>
     </AuthLayout>

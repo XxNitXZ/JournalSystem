@@ -207,7 +207,7 @@ test('diagnoses: list, add form, validation, API and permissions', async (contex
       globalThis.fetch = async (url, options) => {
         calls.push({ method: String(options?.method), url: String(url), headers: options?.headers as Record<string, string>,
           body: options?.body as string | undefined })
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         return new Response(JSON.stringify(options?.method === 'POST' ? diagnoses[0] : diagnoses),
           { status: options?.method === 'POST' ? 201 : 200 })
       }

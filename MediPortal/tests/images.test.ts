@@ -61,7 +61,7 @@ test('images: gallery, upload, API calls and messages', async (context) => {
       assert.equal(shown.length, 2, 'not changed in place')
     })
 
-    await context.test('list and bytes: one endpoint for every role, patientId and cursor encoded, cookie sent', async () => {
+    await context.test('list and bytes: one endpoint for every role, patientId and cursor encoded, no cookie', async () => {
       const calls: { url: string; init?: RequestInit }[] = []
       globalThis.fetch = async (url, init) => {
         calls.push({ url: String(url), init })
@@ -75,7 +75,7 @@ test('images: gallery, upload, API calls and messages', async (context) => {
       assert.equal(calls[1].url, '/api/images?patientId=syn-p1&cursor=abc%2B%2F%3D_-')
       for (const { init } of calls) {
         assert.equal(init?.method, 'GET')
-        assert.equal(init?.credentials, 'include')
+        assert.equal(init?.credentials, 'omit')
         assert.equal(init?.signal, controller.signal)
       }
       assert.equal(api.imageUrl('7f6c1e2a-0000-4000-8000-000000000001'), '/api/images/7f6c1e2a-0000-4000-8000-000000000001')
@@ -94,7 +94,7 @@ test('images: gallery, upload, API calls and messages', async (context) => {
       assert.equal(created.id, 'new')
       assert.equal(seenUrl, '/api/images')
       assert.equal(seen?.method, 'POST')
-      assert.equal(seen?.credentials, 'include')
+      assert.equal(seen?.credentials, 'omit')
       const headers = seen?.headers as Record<string, string>
       assert.equal(headers.Accept, 'application/json')
       assert.equal(Object.keys(headers).some((name) => /content-type|csrf/i.test(name)), false)
@@ -147,7 +147,9 @@ test('images: gallery, upload, API calls and messages', async (context) => {
       const loaded = render.renderGallery({ status: 'loaded', images: [image('i1'), image('i2', { contentType: 'image/jpeg', size: 900 })], nextCursor: 'c1' },
         { loading: false, error: '' })
       assert.equal(loaded.match(/<img /g)?.length, 2)
-      assert.match(loaded, /<img src="\/api\/images\/i1" alt="PNG image uploaded [^"]+" loading="lazy" decoding="async"/)
+      // An <img src> can't carry the access token: StoredImage fetches the bytes after mounting, and is hidden until then.
+      assert.match(loaded, /<img alt="PNG image uploaded [^"]+" decoding="async" style="visibility:hidden"/)
+      assert.doesNotMatch(loaded, /src=/)
       assert.match(loaded, /aria-label="Images, most recent first"/)
       assert.match(loaded, /JPEG · 900 B/)
       assert.match(loaded, />Load more images</)
@@ -165,7 +167,7 @@ test('images: gallery, upload, API calls and messages', async (context) => {
       assert.match(staffView, /<button[^>]*>Upload Image</)
       assert.match(staffView, />Refresh</)
       const patientView = render.renderImagesSection(state)
-      assert.match(patientView, /<img src="\/api\/images\/i1"/)
+      assert.match(patientView, /data-image-id="i1"><img /)
       assert.doesNotMatch(patientView, /Upload|Refresh|type="file"/)
       for (const html of [staffView, patientView, render.renderImagesSection(state, 'syn-p1', true), render.renderPreview(image('i1'))]) {
         assert.doesNotMatch(html, /\bEdit\b|Annotat/i)
@@ -188,8 +190,7 @@ test('images: gallery, upload, API calls and messages', async (context) => {
     await context.test('preview: the full image in a dialog with a close button', () => {
       const html = render.renderPreview(image('i1', { contentType: 'image/jpeg' }))
       assert.match(html, /<dialog class="image-preview" aria-labelledby="image-preview-title">/)
-      assert.match(html, /<img class="image-preview__image" src="\/api\/images\/i1" alt="JPEG image uploaded [^"]+"\/>/)
-      assert.doesNotMatch(html, /loading="lazy"/, 'the opened image loads at once')
+      assert.match(html, /<img class="image-preview__image" alt="JPEG image uploaded [^"]+"/)
       assert.match(html, />Close</)
     })
   } finally {

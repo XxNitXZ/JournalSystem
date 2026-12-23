@@ -1,6 +1,12 @@
 package com.medinexus.medicore.journalaccess;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
@@ -26,9 +32,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import com.medinexus.medicore.clinicalapi.ClinicalClient;
+import com.medinexus.medicore.keycloak.KeycloakUsers;
 import com.medinexus.medicore.patient.validation.Personnummer;
 
 import tools.jackson.databind.JsonNode;
@@ -62,6 +70,9 @@ class JournalAccessFlowIntegrationTest {
 
     @MockitoBean
     private ClinicalClient clinical;
+
+    @MockitoBean
+    private KeycloakUsers keycloak;
 
     private final ObjectMapper json = new ObjectMapper();
     private final List<String> createdEmails = new ArrayList<>();
@@ -113,15 +124,39 @@ class JournalAccessFlowIntegrationTest {
         }
     }
 
+    private HttpResponse<String> register(Browser browser, String email, String familyName, String personnummer)
+            throws Exception {
+        return send(browser, "POST", "/api/auth/register", """
+                {"email":"%s","password":"%s","givenName":"Flow","familyName":"%s","personnummer":"%s"}
+                """.formatted(email, PASSWORD, familyName, personnummer));
+    }
+
+    /** NIT-1002, with the real transaction: no account without a Keycloak user, and the half-made user is removed. */
+    @Test
+    void aRegistrationThatKeycloakDoesNotCompleteLeavesNoAccount() throws Exception {
+        String email = "patient-" + UUID.randomUUID() + "@example.test";
+        String personnummer = freshPersonnummer();
+        createdEmails.add(email);
+        doThrow(new ResourceAccessException("timeout")).doNothing().when(keycloak)
+                .create(anyLong(), eq(email), any(), any(), any(), any(), any());
+
+        assertThat(register(browser(), email, "Testsson", personnummer).statusCode()).isEqualTo(503);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM users WHERE email = ?", Integer.class, email)).isZero();
+        verify(keycloak).deleteForAccount(anyLong());
+
+        // The same person can simply try again.
+        assertThat(register(browser(), email, "Testsson", personnummer).statusCode()).isEqualTo(201);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM users WHERE email = ?", Integer.class, email)).isEqualTo(1);
+        verify(keycloak, times(1)).deleteForAccount(anyLong());
+    }
+
     private Browser registerAndSignIn(String role, String personnummer) throws Exception {
         String email = role.toLowerCase() + "-" + UUID.randomUUID() + "@example.test";
         createdEmails.add(email);
         Browser browser = browser();
-        HttpResponse<String> registered = send(browser, "POST", "/api/auth/register", """
-                {"email":"%s","password":"%s","role":"%s","givenName":"Flow","familyName":"%s","personnummer":"%s"}
-                """.formatted(email, PASSWORD, role, role, personnummer));
-        assertThat(registered.statusCode()).as("register " + role).isEqualTo(201);
-        // Patients are signed in by registration; clinicians sign in explicitly.
+        assertThat(register(browser, email, role, personnummer).statusCode()).as("register " + role).isEqualTo(201);
+        // Only patients can register themselves, so a clinician's role is set directly.
+        if (!role.equals("PATIENT")) jdbc.update("UPDATE users SET role = ? WHERE email = ?", role, email);
         HttpResponse<String> login = send(browser, "POST", "/api/auth/login",
                 "{\"email\":\"%s\",\"password\":\"%s\"}".formatted(email, PASSWORD));
         assertThat(login.statusCode()).isEqualTo(200);

@@ -5,13 +5,13 @@ import Alert from '../../components/ui/Alert.tsx'
 import Card from '../../components/ui/Card.tsx'
 import PageHeader from '../../components/ui/PageHeader.tsx'
 import { accountFullName } from './accountName.ts'
-import ChangePasswordForm from './ChangePasswordForm.tsx'
+import { useAuth } from './AuthContext.ts'
 import ContactForm from './ContactForm.tsx'
 import { getAccountProfile, type AccountProfile } from './profileService.ts'
 import { dashboardPath, roleLabels } from './roleLabels.ts'
 import type { UserDto } from './types.ts'
 
-export type AccountPanel = 'contact' | 'password' | null
+export type AccountPanel = 'contact' | null
 
 type ProfileState = { status: 'loading' } | { status: 'failed' } | { status: 'loaded'; profile: AccountProfile }
 
@@ -30,14 +30,19 @@ interface AccountOverviewProps {
 
 /**
  * Account page for a signed-in user: personal information (name and personnummer, read-only after registration),
- * contact information (e-mail and phone, editable) and a separate password change.
+ * contact information (e-mail and phone, editable) and the password, which is changed on Keycloak's page.
  */
 function AccountOverview({ user, initialPanel = null, initialProfile }: AccountOverviewProps) {
   const [panel, setPanel] = useState<AccountPanel>(initialPanel)
   const [state, setState] = useState<ProfileState>(
     initialProfile ? { status: 'loaded', profile: initialProfile } : { status: 'loading' })
-  const [saved, setSaved] = useState('')
+  const { changePassword, passwordChanged, dismissPasswordChanged } = useAuth()
+  const [saved, setSaved] = useState(passwordChanged ? 'Your password has been changed.' : '')
+  const [passwordError, setPasswordError] = useState('')
   const fullName = accountFullName(user)
+
+  // Leaving the page: the next visit doesn't show the message again.
+  useEffect(() => dismissPasswordChanged, [dismissPasswordChanged])
 
   useEffect(() => {
     if (initialProfile) return undefined
@@ -57,6 +62,15 @@ function AccountOverview({ user, initialPanel = null, initialProfile }: AccountO
   function open(next: AccountPanel) {
     setSaved('')
     setPanel(next)
+  }
+
+  async function openPasswordPage() {
+    setPasswordError('')
+    try {
+      await changePassword?.()
+    } catch {
+      setPasswordError('Unable to open the password page. Check your connection and try again.')
+    }
   }
 
   return (
@@ -111,18 +125,13 @@ function AccountOverview({ user, initialPanel = null, initialProfile }: AccountO
           )}
         </Card>
         <Card title="Password" titleId="account-password" icon={KeyRound}>
-          {panel === 'password' ? (
-            <ChangePasswordForm onCancel={() => setPanel(null)} onSaved={() => {
-              setPanel(null)
-              setSaved('Your password has been changed.')
-            }} />
-          ) : (
-            <div className="card__actions">
-              <button type="button" className="btn btn--secondary btn--sm" onClick={() => open('password')}>
-                <KeyRound size={16} aria-hidden="true" />Change password
-              </button>
-            </div>
-          )}
+          <div className="card__actions">
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => void openPasswordPage()}>
+              <KeyRound size={16} aria-hidden="true" />Change password
+            </button>
+          </div>
+          <p className="card__note">Opens our secure sign-in page and brings you back here.</p>
+          <Alert tone="error" role="alert">{passwordError}</Alert>
         </Card>
         <Card title="Account details" titleId="account-details" icon={UserRound}>
           <dl className="details">

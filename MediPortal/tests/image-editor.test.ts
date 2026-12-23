@@ -368,7 +368,7 @@ test('image editor: model, drawing, export, saving and gallery integration', asy
       const post = calls[0]
       assert.equal(post.url, '/api/images/orig-1/annotated')
       assert.equal(post.init.method, 'POST')
-      assert.equal(post.init.credentials, 'include')
+      assert.equal(post.init.credentials, 'omit')
       assert.equal((post.init.headers as Record<string, string>)['Idempotency-Key'], 'key-abc')
       assert.equal((post.init.headers as Record<string, string>)['Content-Type'], undefined, 'the browser sets the multipart boundary')
       const body = post.init.body as FormData
@@ -377,7 +377,7 @@ test('image editor: model, drawing, export, saving and gallery integration', asy
       const bytes = await api.fetchImageBytes('orig-1')
       assert.equal(bytes.size, 2)
       assert.equal(calls[1].url, '/api/images/orig-1')
-      assert.equal(calls[1].init.credentials, 'include')
+      assert.equal(calls[1].init.credentials, 'omit')
       globalThis.fetch = (async () => new Response(JSON.stringify({ status: 409, code: 'IMAGE_ALREADY_ANNOTATED' }), { status: 409 })) as typeof fetch
       await assert.rejects(api.saveAnnotatedImage('copy', png, 'k'), (e: { status: number; code: string }) => e.status === 409 && e.code === 'IMAGE_ALREADY_ANNOTATED')
       globalThis.fetch = (async () => new Response('', { status: 404 })) as typeof fetch

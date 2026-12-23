@@ -18,7 +18,7 @@ import com.medinexus.medicore.security.jwt.UserClaims;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Issues the user token cookie from the account as it is stored now. Called on login, after registration, after a
+ * Issues the user token cookie from the account as it is stored now. Called on login, after a
  * profile change, and by {@code GET /api/auth/me} and {@code GET /api/journal-access/me}. Re-reading the account each
  * time keeps the claims current: a patient whose journal access was just approved gets their {@code fhirPatientId}
  * claim the next time MediPortal calls one of those endpoints, without signing in again.

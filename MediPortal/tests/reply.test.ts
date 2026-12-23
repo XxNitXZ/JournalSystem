@@ -17,7 +17,7 @@ test('clinician replies, refresh and lifecycle safety', async (context) => {
       const controller = new AbortController()
       globalThis.fetch = async (url, options) => {
         calls.push(`${options?.method} ${url}`)
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         assert.equal(options?.signal, controller.signal)
         assert.equal(options?.method, 'POST')
         assert.ok(String(url).endsWith('/api/messages/inbox/42/reply'))
@@ -54,7 +54,7 @@ test('clinician replies, refresh and lifecycle safety', async (context) => {
       const calls: string[] = []
       const controller = new AbortController()
       globalThis.fetch = async (url, options) => {
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         assert.equal(options?.signal, controller.signal)
         calls.push(`${options?.method} ${url}`)
         if (options?.method === 'POST') {

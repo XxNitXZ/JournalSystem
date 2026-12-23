@@ -7,7 +7,9 @@
 //   journal access request and a short synthetic message thread. Nothing else is written.
 // - By default the run deletes that data again at the end, also when a check fails, an error occurs or the run is
 //   interrupted (Ctrl+C): only the accounts of this run's tag, their journal access requests and their messages
-//   (cleanupSynthetic in common.mjs, one transaction).
+//   (cleanupSynthetic in common.mjs, one transaction), and then their Keycloak users (cleanupKeycloak).
+// - Registration only makes patients (NIT-1002), so the run gives two of them the role DOCTOR and STAFF itself, in the
+//   database and in Keycloak.
 // - --keep keeps the accounts as the fixture for verify-data.mjs, verify-replicas.mjs and verify-images.mjs: they and
 //   their random password are saved outside the repository (common.mjs, STATE_FILE), and the fixture of the previous
 //   --keep run is deleted. A --keep run with a failed check deletes its own data and leaves the previous fixture.
@@ -16,12 +18,13 @@
 //   data refers to a synthetic account. Data that is not strictly synthetic is never touched (see common.mjs).
 // - The external KTH HAPI FHIR server is only READ (organizations, practitioners and a lookup of a patient ID that
 //   does not exist). Nothing is created on it.
-// - Reads JWT_SECRET from k8s/secrets.env to sign an expired and a service token; never prints it or any token.
+// - Reads JWT_SECRET from k8s/secrets.env to sign an expired and a service token, and KEYCLOAK_IDENTITY_SECRET for the
+//   Keycloak users; never prints them or any token.
 // Exit code 0 if every check passed (or the cleanup succeeded), 1 if a check failed, 2 if the test could not start,
 // 130 if interrupted.
 import { createHmac, randomBytes } from 'node:crypto'
-import { checker, cleanupSynthetic, client, fatal, jwtSecret, localBase, peekState, removeState, saveState, STATE_FILE,
-  TAG } from './common.mjs'
+import { checker, cleanupKeycloak, cleanupSynthetic, client, fatal, jwtSecret, keycloakAccount, localBase, makeClinician,
+  peekState, removeState, saveState, STATE_FILE, TAG } from './common.mjs'
 
 const args = process.argv.slice(2)
 const flags = new Set(args.filter((a) => a.startsWith('--')))
@@ -43,6 +46,9 @@ if (flags.has('--cleanup')) {
   console.log(`Synthetic verify-platform data${dryRun ? ' (DRY RUN: rolled back, nothing deleted)' : ''}:`)
   for (const [runTag, n] of Object.entries(res.tags)) console.log(`  run ${runTag}: ${n} account(s)`)
   console.log(`${dryRun ? 'Would delete' : 'Deleted'}: ${summary(res)}`)
+  if (!dryRun) {
+    try { console.log(`Deleted: ${await cleanupKeycloak({})} Keycloak user(s)`) } catch (e) { fatal(`the Keycloak users were not deleted: ${e.message}`) }
+  }
   if (res.skipped) console.log(`Not touched: ${res.skipped} k8s-* account(s) that are not strictly synthetic (check them by hand).`)
   const state = peekState()
   if (!dryRun && state && (state.tag in res.tags || !res.skipped)) {
@@ -54,7 +60,13 @@ if (flags.has('--cleanup')) {
 
 const BASE = localBase(args.find((a) => !a.startsWith('--')))
 const JWT_SECRET = jwtSecret()
-const { check, finish, failures } = checker()
+const { check: report, finish, failures } = checker()
+let interrupted = null
+/** Reports a check. After Ctrl+C the run stops here, so nothing new is created while its data is being deleted. */
+const check = (...args) => {
+  report(...args)
+  if (interrupted) throw new Error(`interrupted by ${interrupted}`)
+}
 const heading = (title) => console.log(`\n=== ${title}`)
 
 const tag = Array.from(randomBytes(6), (b) => 'abcdefghijklmnopqrstuvwxyz'[b % 26]).join('') // letters only: names allow no digits
@@ -75,11 +87,12 @@ try { await fetch(BASE + '/') } catch { fatal(`${BASE} does not answer; is the c
 
 // From here on the run writes to the database: whatever happens, its data is deleted again (unless kept).
 let cleaned = false
-function cleanupRun(reason) {
+async function cleanupRun(reason) {
   if (cleaned) return true
   cleaned = true
   try {
     console.log(`\nCleanup (${reason}): deleted the synthetic data of run ${tag}: ${summary(cleanupSynthetic({ tag, apply: true }))}`)
+    console.log(`Cleanup: deleted ${await cleanupKeycloak({ tag })} Keycloak user(s)`)
     return true
   } catch (e) {
     console.error(`\nCLEANUP FAILED for run ${tag}: ${errorText(e)}\n  Delete it later with: node k8s/tests/verify-platform.mjs --cleanup`)
@@ -88,9 +101,8 @@ function cleanupRun(reason) {
 }
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
-    console.log(`\n${signal}: run interrupted`)
-    cleanupRun(`interrupted by ${signal}`)
-    process.exit(130)
+    console.log(`\n${signal}: stopping and cleaning up…`)
+    interrupted = signal
   })
 }
 const previous = KEEP ? peekState() : null
@@ -117,17 +129,24 @@ async function runChecks() {
     check(`${path} is NOT routed to a service (SPA HTML instead)`, r.type.includes('text/html') && !r.type.includes('json'), `status=${r.status}`)
   }
 
-  heading('2. Registration, login, JWT cookie')
+  heading('2. Registration (account and Keycloak user), old login, JWT cookie')
   for (const [who, a] of Object.entries(acc)) {
-    const body = { email: a.email, password, role: a.role, givenName: a.given, familyName: a.family, personnummer: a.pnr }
-    r = await (a.role === 'PATIENT' ? c[who] : anon).call('POST', '/api/auth/register', body)
+    const body = { email: a.email, password, givenName: a.given, familyName: a.family, personnummer: a.pnr }
+    r = await anon.call('POST', '/api/auth/register', body)
     a.id = r.json?.id
-    check(`${a.role} ${who} registers -> 201`, r.status === 201 && a.id, `id=${a.id}`)
-    if (a.role !== 'PATIENT') {
-      anon.token = null
-      r = await c[who].call('POST', '/api/auth/login', { email: a.email, password })
-      check(`${a.role} logs in -> 200 + cookie`, r.status === 200 && c[who].token && r.json?.role === a.role)
-    }
+    check(`${who} registers -> 201, as a PATIENT and without being signed in`, r.status === 201 && a.id && r.json?.role === 'PATIENT'
+      && !r.setCookie, `status=${r.status} id=${a.id}`)
+    const user = await keycloakAccount(a.email)
+    check(`${who} has a Keycloak user with the same account id and only the role PATIENT`,
+      user?.accountId === String(a.id) && user.roles.join() === 'PATIENT')
+    if (a.role !== 'PATIENT') await makeClinician(a, a.role)
+    r = await c[who].call('POST', '/api/auth/login', { email: a.email, password })
+    check(`${a.role} logs in -> 200 + cookie`, r.status === 200 && c[who].token && r.json?.role === a.role)
+  }
+  for (const role of ['DOCTOR', 'STAFF']) {
+    r = await anon.call('POST', '/api/auth/register', { email: `k8s-${tag}-${role === 'DOCTOR' ? 'doc' : 'staff'}@example.test`, password, role,
+      givenName: 'Synt', familyName: 'Refused', personnummer: pnr(1976) })
+    check(`nobody can register as ${role} -> 400`, r.status === 400, `status=${r.status}`)
   }
   r = await anon.call('POST', '/api/auth/login', { email: acc.staff.email, password })
   check('cookie: HttpOnly, SameSite=Strict, Path=/, not Secure (http in kind)', /HttpOnly/i.test(r.setCookie) && /SameSite=Strict/i.test(r.setCookie)
@@ -230,29 +249,31 @@ try {
   await runChecks()
 } catch (e) {
   crashed = true
-  check('the run finished without an unexpected error', false, e?.message ?? String(e))
+  report('the run finished without an unexpected error', false, e?.message ?? String(e))
 }
 
 heading('8. Synthetic test data')
-if (KEEP && !crashed && failures() === 0) {
+if (KEEP && !crashed && !interrupted && failures() === 0) {
   cleaned = true // kept on purpose
   saveState({ tag, password, accounts: acc })
   console.log(`Kept the synthetic accounts of run ${tag} for verify-data.mjs / verify-replicas.mjs / verify-images.mjs: ${STATE_FILE}`)
   if (previous?.tag && previous.tag !== tag && TAG.test(previous.tag)) {
     try {
       console.log(`Deleted the previous fixture (run ${previous.tag}): ${summary(cleanupSynthetic({ tag: previous.tag, apply: true }))}`)
+      await cleanupKeycloak({ tag: previous.tag })
     } catch (e) {
-      check(`previous fixture (run ${previous.tag}) deleted`, false, errorText(e))
+      report(`previous fixture (run ${previous.tag}) deleted`, false, errorText(e))
     }
   }
 } else {
   if (KEEP) console.log(`--keep: run ${tag} had a failure, so it is not kept; the previous fixture is unchanged.`)
-  const ok = cleanupRun(crashed || failures() ? 'after a failure' : 'end of run')
-  check(`synthetic data of run ${tag} deleted (accounts, journal access request, messages)`, ok)
+  const ok = await cleanupRun(crashed || failures() ? 'after a failure' : 'end of run')
+  report(`synthetic data of run ${tag} deleted (accounts, journal access request, messages)`, ok)
   if (ok && !crashed) {
     let status = 0
     try { status = (await anon.call('POST', '/api/auth/login', { email: acc.patient.email, password })).status } catch { /* no answer */ }
-    check('a deleted synthetic account can no longer log in -> 401', status === 401, `status=${status}`)
+    report('a deleted synthetic account can no longer log in -> 401', status === 401, `status=${status}`)
   }
 }
+if (interrupted) process.exit(130)
 finish()

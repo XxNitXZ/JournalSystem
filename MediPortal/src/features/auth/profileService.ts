@@ -1,4 +1,4 @@
-import { ApiError, apiGet, apiPatch, apiPost, type ApiRequestOptions } from '../../services/apiClient.ts'
+import { ApiError, apiGet, apiPatch, type ApiRequestOptions } from '../../services/apiClient.ts'
 import type { Role } from './types.ts'
 
 /**
@@ -19,14 +19,6 @@ export interface ContactUpdate {
   email?: string
   /** null removes the phone number. */
   phoneNumber?: string | null
-  /** Required when the e-mail changes. */
-  currentPassword?: string
-}
-
-export interface PasswordChange {
-  currentPassword: string
-  newPassword: string
-  confirmPassword: string
 }
 
 /** The signed-in account; MediCore identifies it from the session. */
@@ -39,19 +31,17 @@ export function updateAccountContact(update: ContactUpdate, options?: ApiRequest
   return apiPatch<AccountProfile>('/api/auth/profile', update, options)
 }
 
-/** Changes the password of the signed-in account; the session continues. */
-export async function changePassword(change: PasswordChange, options?: ApiRequestOptions): Promise<void> {
-  await apiPost<void>('/api/auth/password', change, options)
-}
-
 const codeMessages: Record<string, string> = {
-  CURRENT_PASSWORD_INVALID: 'Your current password is not correct.',
+  RECENT_LOGIN_REQUIRED: 'To change your email address, please confirm your password first. Then enter the new address again.',
   EMAIL_TAKEN: 'This email address is already used by another account.',
   EMAIL_INVALID: 'Enter a valid email address of at most 255 characters.',
   PHONE_INVALID: 'Enter a valid phone number with 6 to 15 digits, optionally starting with +.',
-  PASSWORD_INVALID: 'Enter a new password of up to 72 characters. Some special characters count as more than one.',
-  PASSWORD_MISMATCH: 'The new passwords must match.',
   FIELD_NOT_EDITABLE: 'Your name and personnummer cannot be changed.',
+}
+
+/** Identity changes the e-mail address only shortly after a login. */
+export function needsRecentLogin(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'RECENT_LOGIN_REQUIRED'
 }
 
 /** User feedback for a failed account change; never repeats the entered values. */

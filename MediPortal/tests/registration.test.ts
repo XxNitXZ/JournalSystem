@@ -2,35 +2,31 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { validateRegistration } from '../src/features/auth/validation.ts'
 
-test('accepts all supported roles', () => {
-  for (const role of ['PATIENT', 'DOCTOR', 'STAFF']) {
-    assert.equal(validateRegistration('user@example.com', 'password', 'password', role), null)
-  }
+test('accepts a valid e-mail address and password', () => {
+  assert.equal(validateRegistration('user@example.com', 'password', 'password'), null)
 })
 
-test('rejects missing fields, invalid email, roles, and mismatched confirmation', () => {
+test('rejects missing fields, invalid email and mismatched confirmation', () => {
   for (const fields of [
-    ['', 'password', 'password', 'PATIENT'],
-    ['invalid', 'password', 'password', 'PATIENT'],
-    ['a b@example.com', 'password', 'password', 'PATIENT'],
-    ['a'.repeat(244) + '@example.com', 'password', 'password', 'PATIENT'],
-    ['user@example.com', '', '', 'PATIENT'],
-    ['user@example.com', '   ', '   ', 'PATIENT'],
-    ['user@example.com', 'password', '', 'PATIENT'],
-    ['user@example.com', 'password', 'different', 'PATIENT'],
-    ['user@example.com', 'password', 'password', ''],
-    ['user@example.com', 'password', 'password', 'ADMIN'],
+    ['', 'password', 'password'],
+    ['invalid', 'password', 'password'],
+    ['a b@example.com', 'password', 'password'],
+    ['a'.repeat(244) + '@example.com', 'password', 'password'],
+    ['user@example.com', '', ''],
+    ['user@example.com', '   ', '   '],
+    ['user@example.com', 'password', ''],
+    ['user@example.com', 'password', 'different'],
   ]) {
-    assert.ok(validateRegistration(fields[0], fields[1], fields[2], fields[3]))
+    assert.ok(validateRegistration(fields[0], fields[1], fields[2]))
   }
 })
 
 test('enforces the BCrypt UTF-8 byte limit without trimming passwords', () => {
   for (const password of ['x'.repeat(72), 'é'.repeat(36), ' password ']) {
-    assert.equal(validateRegistration('user@example.com', password, password, 'PATIENT'), null)
+    assert.equal(validateRegistration('user@example.com', password, password), null)
   }
   for (const password of ['x'.repeat(73), 'é'.repeat(37)]) {
-    assert.ok(validateRegistration('user@example.com', password, password, 'PATIENT'))
+    assert.ok(validateRegistration('user@example.com', password, password))
   }
 })
 

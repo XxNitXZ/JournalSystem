@@ -11,8 +11,8 @@
 //   (k8s/tests/images-fixture.mjs; FHIR is only read, with GET; nothing is written to FHIR);
 // - two generated original PNGs (a gradient and a ~10 MB noise picture) uploaded through the API as the DOCTOR, and the
 //   annotated copies saved in the browser;
-// - the synthetic PATIENT account is linked to the run's test patient in identity.users for the PATIENT view (Identity
-//   re-issues the session cookie from the database on every page load, so a signed test token cannot be used here).
+// - the synthetic PATIENT account is linked to the run's test patient for the PATIENT view, in identity.users and in
+//   Keycloak (the token says which record a patient may see).
 // Cleanup runs at the end, also after a failure and on Ctrl+C: annotated copies first, then the originals, then the
 // PATIENT link (only if it is still the run's), then the registry row (only if it is still the run's).
 // Prints PASS/FAIL, never tokens, passwords or patient ids. On a failure a screenshot of the synthetic page is written to
@@ -22,7 +22,7 @@ import { dirname, join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { ACCOUNT_ID, deleteRunImages, get, listAll, png, pngHeader, registerRunPatient, sha256, sql, upload, UUID }
   from '../../../k8s/tests/images-fixture.mjs'
-import { STATE_FILE, checker, client, loadState, localBase } from '../../../k8s/tests/common.mjs'
+import { STATE_FILE, checker, client, loadState, localBase, setKeycloakPatient } from '../../../k8s/tests/common.mjs'
 
 const BASE = localBase('http://localhost')
 const HEADED = process.argv.includes('--headed')
@@ -55,6 +55,7 @@ async function cleanup() {
   if (!registration && created.length === 0) return
   try {
     if (patientLinked) {
+      await setKeycloakPatient(accounts.patient.email, null)
       const unlinked = sql(`WITH u AS (UPDATE identity.users SET fhir_patient_id = NULL WHERE id = ${accounts.patient.id}
         AND fhir_patient_id = '${registration.patientId}' RETURNING 1) SELECT count(*) FROM u;`)
       check('cleanup: the synthetic PATIENT account is unlinked from the run\'s test patient', unlinked === '1', `rows=${unlinked}`)
@@ -92,10 +93,12 @@ async function launch() {
 async function signIn(context, who) {
   const page = await context.newPage()
   await page.goto(`${BASE}/login`)
-  await page.locator('#login-email').fill(accounts[who].email)
-  await page.locator('#login-password').fill(password)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 15000 })
+  await page.getByRole('button', { name: 'Continue to sign in' }).click()
+  // Keycloak's own page (NIT-1001).
+  await page.locator('#username').fill(accounts[who].email)
+  await page.locator('#password').fill(password)
+  await page.locator('#kc-login').click()
+  await page.waitForURL((url) => /^\/(patient|doctor|staff)$/.test(url.pathname), { timeout: 15000 })
   return page
 }
 
@@ -123,11 +126,10 @@ async function canvasColors(page) {
   })
 }
 
-/** The same counts and one corner pixel in a stored image, decoded by the browser from the API (same-origin cookie). */
-async function storedColors(page, id) {
-  return page.evaluate(async (imageId) => {
-    const res = await fetch(`/api/images/${imageId}`)
-    const bitmap = await createImageBitmap(await res.blob())
+/** The same counts and one corner pixel in a stored image, decoded by the browser. */
+async function storedColors(page, bytes) {
+  return page.evaluate(async (base64) => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))]))
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
     const context = canvas.getContext('2d')
     context.drawImage(bitmap, 0, 0)
@@ -140,7 +142,7 @@ async function storedColors(page, id) {
     }
     bitmap.close()
     return counts
-  }, id)
+  }, bytes.toString('base64'))
 }
 
 const editor = (page) => page.locator('dialog.image-editor')
@@ -242,7 +244,7 @@ try {
   heading('1. DOCTOR signs in and opens the editor')
   const doctorContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true })
   page = await signIn(doctorContext, 'doctor')
-  check('step 1: the DOCTOR signs in through the login form', !new URL(page.url()).pathname.startsWith('/login'))
+  check('step 1: the DOCTOR signs in on Keycloak\'s page', !new URL(page.url()).pathname.startsWith('/login'))
   const posts = []
   page.on('request', (request) => {
     if (request.method() === 'POST' && /^\/api\/images\/[^/]+\/annotated$/.test(new URL(request.url()).pathname)) posts.push(request)
@@ -359,7 +361,7 @@ try {
   check('the copy downloads byte for byte as stored in PostgreSQL', copy && copyBytes.status === 200
     && row(copy.id).startsWith(`${sha256(copyBytes.body)}|${copyBytes.body.length}|image/png|${accounts.doctor.id}|`)
     && row(copy.id).endsWith(`|${original}`))
-  const decoded = copy ? await storedColors(page, copy.id) : null
+  const decoded = copy ? await storedColors(page, copyBytes.body) : null
   check('the saved PNG holds the red stroke and the yellow text, flattened onto the picture', decoded && decoded.red > 100 && decoded.yellow > 30,
     decoded ? `red=${decoded.red} yellow=${decoded.yellow}` : '')
   check('the saved PNG keeps the original\'s pixels where nothing was drawn (corner 0,0 = 0,0,128)',
@@ -377,8 +379,12 @@ try {
 
   await page.reload()
   await page.locator(`[data-image-id="${copy.id}"]`).waitFor({ timeout: 30000 })
-  const thumbLoaded = await page.locator(`[data-image-id="${copy.id}"] img`).evaluate((img) => img.complete
-    ? img.naturalWidth : new Promise((resolve) => { img.onload = () => resolve(img.naturalWidth); img.onerror = () => resolve(0) }))
+  // Thumbnails load when they come near the visible part of the page, so scroll there like a user does.
+  await page.locator(`[data-image-id="${copy.id}"]`).scrollIntoViewIfNeeded()
+  const thumbLoaded = await page.locator(`[data-image-id="${copy.id}"] img`).elementHandle()
+    // The bytes are fetched first (StoredImage), so the element exists before it has an image.
+    .then((img) => page.waitForFunction((element) => element.naturalWidth, img, { timeout: 20000 }))
+    .then((width) => width.jsonValue()).catch(() => 0)
   check('step 11: after a reload the copy is still in the gallery, with the badge and a loaded thumbnail',
     await item.getByText('Annotated', { exact: true }).isVisible() && thumbLoaded === 320, `width=${thumbLoaded}`)
 
@@ -435,6 +441,7 @@ try {
   const linked = sql(`WITH u AS (UPDATE identity.users SET fhir_patient_id = '${patientId}' WHERE id = ${accounts.patient.id}
     AND role = 'PATIENT' AND fhir_patient_id IS NULL RETURNING 1) SELECT count(*) FROM u;`)
   patientLinked = linked === '1'
+  if (patientLinked) await setKeycloakPatient(accounts.patient.email, patientId)
   check('the synthetic PATIENT account is linked to the run\'s test patient', patientLinked, `rows=${linked}`)
   const patientContext = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   page = await signIn(patientContext, 'patient')

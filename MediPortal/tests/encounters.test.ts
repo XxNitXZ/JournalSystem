@@ -32,7 +32,7 @@ test('encounters: list, create form, validation, API and permissions', async (co
       let receivedSignal: AbortSignal | null | undefined
       globalThis.fetch = async (url, options) => {
         assert.equal(String(url), `${API_BASE_URL}/api/organizations`)
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         assert.equal(options?.method, 'GET')
         receivedSignal = options?.signal
         return new Response(JSON.stringify(providers))
@@ -94,7 +94,7 @@ test('encounters: list, create form, validation, API and permissions', async (co
       globalThis.fetch = async (url, options) => {
         assert.equal(String(url), `${API_BASE_URL}/api/patients/syn-patient-1/encounters`)
         assert.equal(options?.method, 'POST')
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         assert.equal(new Headers(options?.headers).get('X-XSRF-TOKEN'), null)
         bodies.push(JSON.parse(String(options?.body)))
         return new Response(JSON.stringify(visits[0]), { status: 201 })
@@ -266,7 +266,7 @@ test('encounters: list, create form, validation, API and permissions', async (co
       globalThis.fetch = async (url, options) => {
         calls.push({ method: String(options?.method), url: String(url), headers: options?.headers as Record<string, string>,
           body: options?.body as string | undefined })
-        assert.equal(options?.credentials, 'include')
+        assert.equal(options?.credentials, 'omit')
         if (String(url).endsWith('/api/practitioners')) return new Response(JSON.stringify(practitioners))
         return new Response(JSON.stringify(options?.method === 'POST' ? visits[0] : { encounters: visits, complete: true, excludedCount: 0 }))
       }
