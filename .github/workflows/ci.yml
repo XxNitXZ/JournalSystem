@@ -1,4 +1,5 @@
-# Builds every MediCore component and runs the database tests (Lab 3, US-01.01).
+# Builds and tests every MediCore component (Lab 3, US-01.01 and US-01.02). Each job writes a test summary on the run's
+# page and uploads its full reports. The branch rule on main requires the four job names: renaming one blocks merges.
 #
 # Runs on pull requests to dev and main, and on every push to main (a merge is a push). Jobs that publish or deploy
 # must only run for main, never for a pull request: give them `if: github.event_name == 'push'`.
@@ -67,21 +68,25 @@ jobs:
           -v clinical_password="$CLINICAL_DB_PASSWORD"
           -v messaging_password="$MESSAGING_DB_PASSWORD"
           -f infrastructure/database/init-schemas.sql
-      - name: Run the database tests
+      # --fail-at-end: a failing test in one service doesn't hide the results of the others. If common fails, the three
+      # services are not tested, because they depend on it.
+      - name: Run the tests
+        id: tests
+        run: ./mvnw --batch-mode --no-transfer-progress --fail-at-end -pl "$MODULES" test
+      - name: Test summary
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
         run: >-
-          ./mvnw --batch-mode --no-transfer-progress -pl "$MODULES"
-          -Dtest='*IntegrationTest' -Dsurefire.failIfNoSpecifiedTests=false test
-      # A skipped test doesn't fail Maven, so a wrong variable above would otherwise go unnoticed.
-      - name: Check that no database test was skipped
-        run: |
-          for service in identity clinical messaging; do
-            reports=(services/"$service"/target/surefire-reports/TEST-*IntegrationTest.xml)
-            [ -e "${reports[0]}" ] || { echo "::error::No database tests ran for $service"; exit 1; }
-            if grep -l '<skipped' "${reports[@]}"; then
-              echo "::error::Database tests were skipped for $service (files above)"; exit 1
-            fi
-            echo "$service: ${#reports[@]} test classes, none skipped"
-          done
+          node .github/scripts/test-summary.mjs
+          Common=services/common/target/surefire-reports
+          Identity=services/identity/target/surefire-reports
+          Clinical=services/clinical/target/surefire-reports
+          Messaging=services/messaging/target/surefire-reports
+      - name: Upload the test reports
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-spring
+          path: services/*/target/surefire-reports/TEST-*.xml
 
   search:
     name: Search
@@ -97,6 +102,18 @@ jobs:
       # Not a module of the root pom.xml (Quarkus and Spring Boot versions clash), so it is built on its own.
       - name: Build
         run: ./mvnw --batch-mode --no-transfer-progress -f services/search -DskipTests package
+      - name: Run the tests
+        id: tests
+        run: ./mvnw --batch-mode --no-transfer-progress -f services/search test
+      - name: Test summary
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        run: node .github/scripts/test-summary.mjs Search=services/search/target/surefire-reports
+      - name: Upload the test reports
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-search
+          path: services/search/target/surefire-reports/TEST-*.xml
 
   images:
     name: Images
@@ -128,21 +145,37 @@ jobs:
       - run: npm ci
       - name: Build
         run: npm run build
+      - name: Lint
+        run: npm run lint
       - name: Create the schema and service user
         env:
           PGPASSWORD: ci-only
         run: psql -h localhost -U medinexus -d medinexus_test -f ../../infrastructure/database/provision-images.sql
-      - name: Run the database tests
+      # NODE_OPTIONS adds a JUnit report next to the normal output, so the command is the same `npm test` as locally.
+      - name: Run the tests
+        id: tests
         env:
           PGHOST: localhost
           PGPORT: '5432'
           PGDATABASE: medinexus_test
           PGUSER: images_svc
-        run: |
-          node --test --test-reporter=tap test/db.test.ts | tee "$RUNNER_TEMP/db-tests.tap"
-          if grep -q '# SKIP' "$RUNNER_TEMP/db-tests.tap"; then
-            echo "::error::Database tests were skipped"; exit 1
-          fi
+          NODE_OPTIONS: >-
+            --test-reporter=spec --test-reporter-destination=stdout
+            --test-reporter=junit --test-reporter-destination=${{ runner.temp }}/junit.xml
+        run: npm test
+      # The Java contract test needs compiled Java classes, and goes away with the shared JWT secret (Keycloak, EPIC-06).
+      - name: Test summary
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        run: >-
+          node "$GITHUB_WORKSPACE/.github/scripts/test-summary.mjs"
+          --allow-skip="Node and the Java JwtDecoder accept and reject the same tokens"
+          Images="$RUNNER_TEMP/junit.xml"
+      - name: Upload the test reports
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-images
+          path: ${{ runner.temp }}/junit.xml
 
   mediportal:
     name: MediPortal
@@ -161,3 +194,24 @@ jobs:
       - run: npm ci
       - name: Build
         run: npm run build
+      - name: Lint
+        run: npm run lint
+      # NODE_OPTIONS adds a JUnit report next to the normal output, so the command is the same `npm test` as locally.
+      - name: Run the tests
+        id: tests
+        env:
+          NODE_OPTIONS: >-
+            --test-reporter=spec --test-reporter-destination=stdout
+            --test-reporter=junit --test-reporter-destination=${{ runner.temp }}/junit.xml
+        run: npm test
+      - name: Test summary
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        run: >-
+          node "$GITHUB_WORKSPACE/.github/scripts/test-summary.mjs"
+          MediPortal="$RUNNER_TEMP/junit.xml"
+      - name: Upload the test reports
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-mediportal
+          path: ${{ runner.temp }}/junit.xml
