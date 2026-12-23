@@ -10,8 +10,8 @@
 //   node k8s/tests/verify-images.mjs --keep             keep the test images and the registry entry afterwards
 //
 // Needs the synthetic accounts kept by verify-platform.mjs --keep (DOCTOR, STAFF, PATIENT) and k8s/secrets.env (JWT_SECRET, only
-// to sign test tokens: a service token and an expired token for the negative tests, and PATIENT tokens with and
-// without the run's patient as `fhirPatientId` for the read authorization; no account is linked to a patient).
+// to sign a service token and a token of the old login for the negative tests). For the read authorization the PATIENT
+// gets the run's patient as `fhirPatientId` in Keycloak for a while; in MediCore's database it is never linked.
 //
 // Data and isolation:
 // - Uploads synthetic images only: generated PNGs and two small synthetic JPEGs (services/images/test/fixtures).
@@ -31,7 +31,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CONTEXT, K8S_DIR, NAMESPACE, checker, client, jwtSecret, loadState, localBase } from './common.mjs'
+import { CONTEXT, K8S_DIR, NAMESPACE, checker, client, jwtSecret, loadState, localBase, setKeycloakPatient } from './common.mjs'
 import { ACCOUNT_ID, UUID, annotate, deleteRunImages, get, imageCount, kubectl, listAll, png, pngHeader,
   registerRunPatient, sha256, signer, sql, upload } from './images-fixture.mjs'
 
@@ -96,6 +96,7 @@ const stored = [] // { id, sha, size, type, patientId, createdBy, originalId }
 let registration = null // { patientId, by, at, since }: the registry row this run inserted
 let forward = null
 let cleanedUp = false
+let patientLinked = false // the synthetic PATIENT has a linked record in Keycloak
 
 /** Deletes what this run created (unless --keep): copies first, then originals. Safe to call twice. */
 function cleanup() {
@@ -162,13 +163,21 @@ try {
   const { patientId } = registration
   check('an unregistered FHIR test patient is registered for this run only (FHIR read with GET only)', true)
 
-  heading('1. JWT from Identity, upload through Envoy (http://localhost)')
+  heading('1. Login at Keycloak, upload through Envoy (http://localhost)')
   const sessions = {}
+  await setKeycloakPatient(accounts.patient.email, null) // left by an interrupted run
   for (const who of ['doctor', 'staff', 'patient']) {
+    sessions[who] = client(BASE)
+    check(`${accounts[who].role} logs in at Keycloak`, await sessions[who].login(accounts[who].email, password))
+  }
+  // The PATIENT with other linked records: set in Keycloak, then a token of its own for each. The link to the run's
+  // patient stays until the end of the run, because `linked` renews its token.
+  const patientLinkedTo = async (id) => {
+    patientLinked = true
+    await setKeycloakPatient(accounts.patient.email, id)
     const session = client(BASE)
-    const r = await session.call('POST', '/api/auth/login', { email: accounts[who].email, password })
-    check(`${accounts[who].role} logs in at Identity (JWT cookie)`, r.status === 200 && session.token, `status=${r.status}`)
-    sessions[who] = session.token
+    await session.login(accounts.patient.email, password)
+    return session
   }
 
   const rowsBefore = imageCount()
@@ -196,15 +205,14 @@ try {
   heading('2. Authorization and validation through Envoy (nothing may be stored)')
   const countBefore = imageCount()
   const now = Math.floor(Date.now() / 1000)
-  const doctorClaims = { iss: 'medicore', sub: String(accounts.doctor.id), typ: 'user', role: 'DOCTOR', email: accounts.doctor.email }
-  const doctorToken = sessions.doctor ?? 'x.y.z'
+  const oldLogin = sign({ iss: 'medicore', sub: String(accounts.doctor.id), typ: 'user', role: 'DOCTOR', email: accounts.doctor.email, iat: now, exp: now + 1800 })
+  const doctorToken = sessions.doctor.token ?? 'x.y.z'
   const cases = [
     ['no token -> 401', undefined, { file: png(8, 8), patientId }, 401],
     ['PATIENT -> 403', sessions.patient, { file: png(8, 8), patientId }, 403],
     ['service token -> 403', sign({ iss: 'medicore', sub: 'clinical', typ: 'service', role: 'SERVICE', iat: now, exp: now + 60 }), { file: png(8, 8), patientId }, 403],
-    ['expired token -> 401', sign({ ...doctorClaims, iat: now - 7200, exp: now - 3600 }), { file: png(8, 8), patientId }, 401],
+    ['token of the old login, correctly signed -> 401', oldLogin, { file: png(8, 8), patientId }, 401],
     ['forged token (signature changed) -> 401', doctorToken.slice(0, -3) + (doctorToken.endsWith('AAA') ? 'BBB' : 'AAA'), { file: png(8, 8), patientId }, 401],
-    ['wrong issuer -> 401', sign({ ...doctorClaims, iss: 'elsewhere', iat: now, exp: now + 600 }), { file: png(8, 8), patientId }, 401],
     ['executable renamed .png -> 400 IMAGE_TYPE_UNSUPPORTED', sessions.doctor, { file: Buffer.concat([Buffer.from('MZ'), Buffer.alloc(200)]), patientId }, 400, 'IMAGE_TYPE_UNSUPPORTED'],
     ['corrupted PNG -> 400 IMAGE_INVALID', sessions.doctor, { file: pngFile.subarray(0, pngFile.length - 10), patientId }, 400, 'IMAGE_INVALID'],
     ['JPEG with zeroed compressed data -> 400 IMAGE_INVALID', sessions.doctor, { file: jpegWithZeroedScan(JPEG), patientId, filename: 'a.jpg', type: 'image/jpeg' }, 400, 'IMAGE_INVALID'],
@@ -263,12 +271,10 @@ try {
     `cache-control=${h('cache-control')}`)
   check('a listing is not cacheable either', staffList.headers.get('cache-control') === 'private, no-store')
 
-  // PATIENT: only with the run's patient as the linked record (fhirPatientId in a test token signed with JWT_SECRET).
-  const patientClaims = (extra) => ({ iss: 'medicore', sub: String(accounts.patient.id), typ: 'user', role: 'PATIENT',
-    email: accounts.patient.email, iat: now, exp: now + 600, ...extra })
-  const linked = sign(patientClaims({ fhirPatientId: patientId }))
-  const elsewhere = sign(patientClaims({ fhirPatientId: 'nit310-another-patient' }))
-  const unlinked = sign(patientClaims({}))
+  // PATIENT: only with the run's patient as the linked record (fhirPatientId in the Keycloak token).
+  const unlinked = sessions.patient.token
+  const elsewhere = (await patientLinkedTo('nit310-another-patient')).token
+  const linked = await patientLinkedTo(patientId)
   const ownList = await get(BASE, `/api/images?patientId=${patientId}`, linked)
   check('PATIENT linked to the patient lists the images -> 200', ownList.status === 200 && ownList.json?.images?.length === stored.length,
     `status=${ownList.status}`)
@@ -281,8 +287,6 @@ try {
     ['PATIENT linked to another patient: image by id (IDOR) -> 403', `/api/images/${stored[0].id}`, elsewhere, 403],
     ['PATIENT without a linked record: list -> 403', `/api/images?patientId=${patientId}`, unlinked, 403],
     ['PATIENT without a linked record: image -> 403', `/api/images/${stored[0].id}`, unlinked, 403],
-    ['PATIENT session from Identity (not linked to the run\'s patient): list -> 403', `/api/images?patientId=${patientId}`, sessions.patient, 403],
-    ['PATIENT session from Identity: image -> 403', `/api/images/${stored[0].id}`, sessions.patient, 403],
     ['no token: list -> 401', `/api/images?patientId=${patientId}`, undefined, 401],
     ['no token: image -> 401', `/api/images/${stored[0].id}`, undefined, 401],
     ['service token: image -> 403', `/api/images/${stored[0].id}`, serviceToken, 403],
@@ -302,7 +306,7 @@ try {
   check('DOCTOR asking for an unknown patient -> 200, empty list',
     unknownPatient.status === 200 && unknownPatient.json?.images?.length === 0 && unknownPatient.json.nextCursor === null,
     `status=${unknownPatient.status}`)
-  const head = await fetch(`${BASE}/api/images/${stored[0].id}`, { method: 'HEAD', headers: { Cookie: `medicore_token=${sessions.doctor}` } })
+  const head = await fetch(`${BASE}/api/images/${stored[0].id}`, { method: 'HEAD', headers: { Authorization: `Bearer ${await sessions.doctor.fresh()}` } })
   check('HEAD on an image is not offered -> 404', head.status === 404, `status=${head.status}`)
   check('reading changed nothing in the database', imageCount() === rowsBeforeReads)
 
@@ -339,9 +343,9 @@ try {
   const rowsBeforeRejects = imageCount()
   const annotateCases = [
     ['no token -> 401', undefined, original.id, { file: png(8, 8) }, 401],
-    ['expired DOCTOR token -> 401', sign({ ...doctorClaims, iat: now - 7200, exp: now - 3600 }), original.id, { file: png(8, 8) }, 401],
+    ['DOCTOR token of the old login -> 401', oldLogin, original.id, { file: png(8, 8) }, 401],
     ['STAFF -> 403', sessions.staff, original.id, { file: png(8, 8) }, 403],
-    ['PATIENT session -> 403', sessions.patient, original.id, { file: png(8, 8) }, 403],
+    ['PATIENT without a linked record -> 403', unlinked, original.id, { file: png(8, 8) }, 403],
     ['PATIENT linked to the patient -> 403', linked, original.id, { file: png(8, 8) }, 403],
     ['service token -> 403', serviceToken, original.id, { file: png(8, 8) }, 403],
     ['image id not a UUID -> 400 IMAGE_ID_INVALID', sessions.doctor, 'not-a-uuid', { file: png(8, 8) }, 400, 'IMAGE_ID_INVALID'],
@@ -362,7 +366,7 @@ try {
       `status=${r.status} code=${r.json?.code ?? '-'}`)
   }
   const json = await fetch(`${BASE}/api/images/${original.id}/annotated`, { method: 'POST',
-    headers: { Cookie: `medicore_token=${sessions.doctor}`, 'Content-Type': 'application/json' }, body: '{}' })
+    headers: { Authorization: `Bearer ${await sessions.doctor.fresh()}`, 'Content-Type': 'application/json' }, body: '{}' })
   check('annotate: not multipart -> 415', json.status === 415, `status=${json.status}`)
   check('no rejected annotation was stored', imageCount() === rowsBeforeRejects, `rows before=${rowsBeforeRejects} after=${imageCount()}`)
   check('the original is unchanged in PostgreSQL (SHA-256, length, type, creator, time, original_id)',
@@ -395,8 +399,8 @@ try {
     bundle.includes('/annotated') && bundle.includes('Save annotated copy') && bundle.includes('Idempotency-Key'))
 
   const logs = kubectl('logs', 'deployment/images', '--tail=500')
-  check('the Images log holds no token or cookie value',
-    ![...Object.values(sessions), linked, elsewhere, unlinked].some((t) => t && logs.includes(t)) && !logs.includes('medicore_token='))
+  check('the Images log holds no token',
+    ![sessions.doctor.token, sessions.staff.token, linked.token, elsewhere, unlinked].some((t) => t && logs.includes(t)) && !logs.includes('Bearer '))
 
   if (RECREATE) {
     heading('8. Recreate the Images pod and postgres-0 (the disk is kept)')
@@ -410,26 +414,30 @@ try {
     checkStored('after recreating the pods')
     check('the original is still unchanged after recreating the pods', originalRow() === originalBefore)
     const relogin = client(BASE)
-    r = await relogin.call('POST', '/api/auth/login', { email: accounts.doctor.email, password })
+    await relogin.login(accounts.doctor.email, password)
     const afterPng = png(10, 10)
-    const again = await upload(BASE, relogin.token, { file: afterPng, patientId })
+    const again = await upload(BASE, relogin, { file: afterPng, patientId })
     check('upload works again after the restart -> 201', again.status === 201, `status=${again.status}`)
     if (again.status === 201) stored.push({ id: again.json.id, sha: sha256(afterPng), size: afterPng.length, type: 'image/png', patientId, createdBy: accounts.doctor.id, originalId: null })
     if (copy) {
-      const replay = await annotate(BASE, relogin.token, original.id, { file: copyFile, key })
+      const replay = await annotate(BASE, relogin, original.id, { file: copyFile, key })
       check('the first submission repeated after the restart -> 200, the same copy (idempotency is stored, not in memory)',
         replay.status === 200 && replay.json?.id === copy.id, `status=${replay.status}`)
     }
     const afterCopy = png(12, 12)
-    const annotatedAgain = await annotate(BASE, relogin.token, original.id, { file: afterCopy })
+    const annotatedAgain = await annotate(BASE, relogin, original.id, { file: afterCopy })
     check('annotation works again after the restart -> 201', annotatedAgain.status === 201, `status=${annotatedAgain.status}`)
     if (annotatedAgain.status === 201) stored.push({ id: annotatedAgain.json.id, sha: sha256(afterCopy), size: afterCopy.length, type: 'image/png', patientId, createdBy: accounts.doctor.id, originalId: original.id })
     checkStored('final')
-    await checkRetrieval(BASE, 'after recreating the pods', relogin.token)
+    await checkRetrieval(BASE, 'after recreating the pods', relogin)
   }
 } catch (error) {
   check('image verification ran', false, error.message.split('\n')[0])
 } finally {
   cleanup()
+  if (patientLinked) {
+    await setKeycloakPatient(accounts.patient.email, null)
+      .catch((error) => check('cleanup: the PATIENT has no linked record in Keycloak again', false, error.message))
+  }
 }
 finish()

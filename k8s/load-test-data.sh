@@ -5,8 +5,10 @@
 #   bash k8s/load-test-data.sh
 #
 # Only the rows of the identity, clinical and messaging schemas: no table definitions (the services' Flyway creates
-# those in the cluster) and no flyway_schema_history. pg_dump's output goes straight into psql in the postgres-0 pod;
-# no dump file is written, because the data holds password hashes and personnummer.
+# those in the cluster) and no flyway_schema_history. The output of k8s/dump-test-data.sh goes straight into psql in the postgres-0 pod;
+# no dump file is written, because the data holds personnummer.
+#
+# The copied accounts can't sign in until they have a Keycloak user: node k8s/move-accounts-to-keycloak.mjs <e-mail> …
 #
 # Run it once, after every service has started in the cluster (so its tables exist) and before anyone registers there.
 # It refuses to load into tables that already have rows. The data survives pod restarts (it is on the Postgres disk)
@@ -44,12 +46,9 @@ if [ -z "${LOCAL_DB_PASSWORD:-}" ]; then
 fi
 
 echo "Copying rows from $LOCAL_PG_CONTAINER/$LOCAL_DB into the cluster…"
-# --disable-triggers lets rows load in any order despite foreign keys (the cluster's medinexus user is a superuser).
-# The dump also moves each id sequence past the copied ids, so new rows don't collide with them.
-PGPASSWORD="$LOCAL_DB_PASSWORD" docker exec -e PGPASSWORD "$LOCAL_PG_CONTAINER" \
-    pg_dump -U "$LOCAL_DB_USER" -d "$LOCAL_DB" --data-only --disable-triggers --no-owner --no-privileges \
-      --schema=identity --schema=clinical --schema=messaging --exclude-table='*.flyway_schema_history' \
-  | cluster_psql --quiet --single-transaction >/dev/null
+PGPASSWORD="$LOCAL_DB_PASSWORD" docker exec -i -e PGPASSWORD "$LOCAL_PG_CONTAINER" \
+    sh -s "$LOCAL_DB_USER" "$LOCAL_DB" < "$(dirname "${BASH_SOURCE[0]}")/dump-test-data.sh" \
+  | cluster_psql --quiet >/dev/null
 
 echo "Done. Rows in the cluster now:"
 for table in $TABLES; do

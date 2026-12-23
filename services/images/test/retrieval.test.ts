@@ -12,7 +12,8 @@ import { decodeCursor, encodeCursor } from '../src/images/listCursor.ts'
 import { MemoryImageRepository, testApp } from './helpers/fakes.ts'
 import type { TestApp } from './helpers/fakes.ts'
 import { jpeg, png } from './helpers/images.ts'
-import { OTHER_SECRET, sign, serviceClaims, userToken } from './helpers/tokens.ts'
+import { expiredToken, forgedToken, keycloakToken } from './helpers/keycloak.ts'
+import { sign, serviceClaims } from './helpers/tokens.ts'
 
 const ID_A = '00000000-0000-4000-8000-0000000000a1'
 const ID_B = '00000000-0000-4000-8000-0000000000b2'
@@ -33,10 +34,10 @@ function image(id: string, patientId: string, data: Buffer, contentType: NewImag
 
 beforeEach(async () => {
   t = await testApp()
-  doctor = await userToken('DOCTOR')
-  staff = await userToken('STAFF')
-  patient = await userToken('PATIENT', { fhirPatientId: 'pat-1' })
-  unlinkedPatient = await userToken('PATIENT')
+  doctor = await keycloakToken('DOCTOR')
+  staff = await keycloakToken('STAFF')
+  patient = await keycloakToken('PATIENT', { fhirPatientId: 'pat-1' })
+  unlinkedPatient = await keycloakToken('PATIENT')
   t.images.add(image(ID_A, 'pat-1', pngBytes), '2026-06-01T10:00:00.000001Z')
   t.images.add(image(ID_B, 'pat-1', jpegBytes, 'image/jpeg'), '2026-06-01T10:00:00.000002Z')
   t.images.add(image(ID_OTHER, 'pat-2', pngBytes), '2026-06-01T10:00:00.000003Z')
@@ -44,7 +45,7 @@ beforeEach(async () => {
 afterEach(async () => { await t.app.close() })
 
 const get = (url: string, token?: string, headers: Record<string, string> = {}) => t.app.inject({
-  method: 'GET', url, headers: token === undefined ? headers : { ...headers, cookie: `medicore_token=${token}` },
+  method: 'GET', url, headers: token === undefined ? headers : { ...headers, authorization: `Bearer ${token}` },
 })
 
 interface ListBody {
@@ -62,7 +63,7 @@ function assertError(response: Awaited<ReturnType<typeof get>>, status: number, 
 }
 
 describe('who may list and read images', () => {
-  test('DOCTOR and STAFF: any patient, with the cookie or a Bearer header', async () => {
+  test('DOCTOR and STAFF: any patient', async () => {
     for (const token of [doctor, staff]) {
       assert.deepEqual(ids(await get('/api/images?patientId=pat-1', token)), [ID_B, ID_A])
       assert.deepEqual(ids(await get('/api/images?patientId=pat-2', undefined, { authorization: `Bearer ${token}` })), [ID_OTHER])
@@ -94,13 +95,13 @@ describe('who may list and read images', () => {
     for (const url of ['/api/images?patientId=pat-1', `/api/images/${ID_A}`, `/api/images/${UNKNOWN}`]) {
       assertError(await get(url, unlinkedPatient), 403)
     }
-    const blank = await userToken('PATIENT', { fhirPatientId: '' })
+    const blank = await keycloakToken('PATIENT', { fhirPatientId: '' })
     assertError(await get('/api/images?patientId=pat-1', blank), 403)
   })
 
   test('not signed in, a forged or expired token: 401; a service token: 403', async () => {
-    const forged = await userToken('DOCTOR', {}, { key: OTHER_SECRET })
-    const expired = await userToken('DOCTOR', {}, { now: new Date(Date.now() - 2 * 60 * 60 * 1000) })
+    const forged = await forgedToken('DOCTOR')
+    const expired = await expiredToken('DOCTOR')
     const service = await sign(serviceClaims('clinical'))
     for (const url of ['/api/images?patientId=pat-1', `/api/images/${ID_A}`]) {
       assertError(await get(url), 401)
@@ -306,10 +307,10 @@ describe('GET /api/images/{id}', () => {
 
   test('HEAD, PUT, PATCH and DELETE are not offered: 404', async () => {
     for (const method of ['HEAD', 'PUT', 'PATCH', 'DELETE'] as const) {
-      const response = await t.app.inject({ method, url: `/api/images/${ID_A}`, headers: { cookie: `medicore_token=${doctor}` } })
+      const response = await t.app.inject({ method, url: `/api/images/${ID_A}`, headers: { authorization: `Bearer ${doctor}` } })
       assert.equal(response.statusCode, 404, method)
     }
-    const head = await t.app.inject({ method: 'HEAD', url: '/api/images?patientId=pat-1', headers: { cookie: `medicore_token=${doctor}` } })
+    const head = await t.app.inject({ method: 'HEAD', url: '/api/images?patientId=pat-1', headers: { authorization: `Bearer ${doctor}` } })
     assert.equal(head.statusCode, 404)
   })
 
@@ -326,7 +327,7 @@ describe('streaming in chunks', () => {
   test('the bytes are read chunk by chunk and arrive complete and in order', async () => {
     const app = await testApp({ downloadChunkBytes: 1000 })
     app.images.add(image(bigId, 'pat-1', big), '2026-06-01T10:00:00.000000Z')
-    const response = await app.app.inject({ method: 'GET', url: `/api/images/${bigId}`, headers: { cookie: `medicore_token=${doctor}` } })
+    const response = await app.app.inject({ method: 'GET', url: `/api/images/${bigId}`, headers: { authorization: `Bearer ${doctor}` } })
     assert.equal(response.statusCode, 200)
     assert.ok(response.rawPayload.equals(big))
     assert.deepEqual(app.images.chunkReads.map(({ offset, length }) => [offset, length]),
@@ -339,7 +340,7 @@ describe('streaming in chunks', () => {
     app.images.add(image(bigId, 'pat-1', big), '2026-06-01T10:00:00.000000Z')
     app.images.add(image(ID_A, 'pat-1', pngBytes), '2026-06-01T10:00:00.000001Z')
     app.images.onReadChunk = (_id, offset) => { if (offset === 2000) app.images.remove(bigId) }
-    const headers = { cookie: `medicore_token=${doctor}` }
+    const headers = { authorization: `Bearer ${doctor}` }
     const outcome = await app.app.inject({ method: 'GET', url: `/api/images/${bigId}`, headers })
       .then((response) => response.rawPayload.length, () => 'aborted')
     assert.notEqual(outcome, big.length)
@@ -362,7 +363,7 @@ describe('streaming in chunks', () => {
       firstRead = false
       await gate
     }
-    const headers = { cookie: `medicore_token=${doctor}` }
+    const headers = { authorization: `Bearer ${doctor}` }
     const first = app.app.inject({ method: 'GET', url: `/api/images/${ID_A}`, headers })
     await new Promise((resolve) => setTimeout(resolve, 20))
     const second = app.app.inject({ method: 'GET', url: `/api/images/${ID_B}`, headers })

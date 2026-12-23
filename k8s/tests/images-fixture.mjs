@@ -86,15 +86,19 @@ export function signer(secret) {
 
 const parse = (text) => { try { return JSON.parse(text) } catch { return null } }
 
-/** POST multipart/form-data with the token as the session cookie. `fields` is a list of [name, value, filename?]. */
-export async function postForm(base, path, token, fields, headers = {}) {
+/** The access token of `user`: a token, or a signed-in client of common.mjs, whose token is renewed in time. */
+const tokenOf = (user) => (typeof user === 'string' ? user : user?.fresh())
+
+/** POST multipart/form-data as `user`. `fields` is a list of [name, value, filename?]. */
+export async function postForm(base, path, user, fields, headers = {}) {
   const form = new FormData()
   for (const [name, value, filename] of fields) {
     if (filename === undefined) form.append(name, value)
     else form.append(name, value, filename)
   }
   const h = { Accept: 'application/json', ...headers }
-  if (token) h.Cookie = `medicore_token=${token}`
+  const token = await tokenOf(user)
+  if (token) h.Authorization = `Bearer ${token}`
   const res = await fetch(`${base}${path}`, { method: 'POST', headers: h, body: form, redirect: 'manual' })
   const text = await res.text()
   return { status: res.status, headers: res.headers, json: parse(text) }
@@ -115,9 +119,10 @@ export async function annotate(base, token, originalId, { file, type = 'image/pn
   return postForm(base, `/api/images/${encodeURIComponent(originalId)}/annotated`, token, fields, headers)
 }
 
-/** A GET with the token as the session cookie; the body as bytes, and as JSON when it is JSON. */
-export async function get(base, path, token) {
-  const headers = token ? { Cookie: `medicore_token=${token}` } : {}
+/** A GET as `user`; the body as bytes, and as JSON when it is JSON. */
+export async function get(base, path, user) {
+  const token = await tokenOf(user)
+  const headers = token ? { Authorization: `Bearer ${token}` } : {}
   const res = await fetch(`${base}${path}`, { headers, redirect: 'manual' })
   const body = Buffer.from(await res.arrayBuffer())
   const json = (res.headers.get('content-type') ?? '').startsWith('application/json') ? parse(body.toString('utf8')) : null

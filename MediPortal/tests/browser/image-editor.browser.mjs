@@ -222,16 +222,15 @@ try {
   const { patientId } = registration
   check('a free FHIR test patient is registered for this run only (FHIR read with GET only)', true)
   const api = client(BASE)
-  const login = await api.call('POST', '/api/auth/login', { email: accounts.doctor.email, password })
-  check('the synthetic DOCTOR signs in at Identity (API)', login.status === 200 && api.token, `status=${login.status}`)
+  check('the synthetic DOCTOR signs in at Keycloak (API)', await api.login(accounts.doctor.email, password))
 
   const noisyFile = png(1860, 1860, true) // ~10.4 MB of random pixels: below the 10 MiB upload limit
-  let r = await upload(BASE, api.token, { file: noisyFile, patientId, filename: 'synthetic-noise.png' })
+  let r = await upload(BASE, api, { file: noisyFile, patientId, filename: 'synthetic-noise.png' })
   check(`a synthetic ${(noisyFile.length / 1048576).toFixed(2)} MiB noise PNG (1860 × 1860) is uploaded -> 201`, r.status === 201, `status=${r.status}`)
   const noisy = r.status === 201 ? r.json.id : null
   if (noisy) created.push(noisy)
   const originalFile = png(320, 240)
-  r = await upload(BASE, api.token, { file: originalFile, patientId, filename: 'synthetic-gradient.png' })
+  r = await upload(BASE, api, { file: originalFile, patientId, filename: 'synthetic-gradient.png' })
   check('a synthetic 320 × 240 gradient PNG is uploaded -> 201 (step 2: an original synthetic image is available)', r.status === 201, `status=${r.status}`)
   if (r.status !== 201 || !UUID.test(r.json?.id ?? '')) throw new Error('the synthetic original could not be uploaded')
   const original = r.json.id
@@ -346,7 +345,7 @@ try {
       && (await posts[0]?.headerValue('content-type'))?.startsWith('multipart/form-data; boundary='),
     JSON.stringify(parts.map((part) => part.name)))
 
-  const listed = await listAll(BASE, api.token, patientId)
+  const listed = await listAll(BASE, api, patientId)
   const copies = (listed ?? []).filter((image) => image.originalId === original)
   check('exactly one annotated copy of the original exists', copies.length === 1, `copies=${copies.length}`)
   const copy = copies[0]
@@ -354,7 +353,7 @@ try {
   check('the copy\'s metadata: new id, originalId = the original, patient inherited, PNG, creator = the DOCTOR',
     copy && copy.id !== original && copy.patientId === patientId && copy.contentType === 'image/png'
       && String(copy.createdBy) === String(accounts.doctor.id) && copy.size <= MAX_BYTES)
-  const copyBytes = copy ? await get(BASE, `/api/images/${copy.id}`, api.token) : null
+  const copyBytes = copy ? await get(BASE, `/api/images/${copy.id}`, api) : null
   const header = copyBytes ? pngHeader(copyBytes.body) : null
   check('the stored copy is a PNG at the original\'s full resolution (320 × 240)', header?.width === 320 && header?.height === 240,
     header ? `${header.width} × ${header.height}` : 'no PNG')
@@ -370,7 +369,7 @@ try {
 
   const item = page.locator('.image-gallery li', { has: page.locator(`[data-image-id="${copy?.id}"]`) })
   check('step 9: the copy appears in the gallery with the Annotated badge', await item.getByText('Annotated', { exact: true }).isVisible())
-  const originalNow = await get(BASE, `/api/images/${original}`, api.token)
+  const originalNow = await get(BASE, `/api/images/${original}`, api)
   check('step 10: the original is unchanged (API bytes and the PostgreSQL row)', sha256(originalNow.body) === sha256(originalFile) && row(original) === originalRow)
   await page.locator(`[data-image-id="${copy.id}"]`).click()
   check('the preview of an annotated copy offers no Annotate (only originals can be annotated)',
@@ -412,9 +411,9 @@ try {
       if (await done.isVisible()) break
       ;[, width, height] = (await offer.innerText()).match(/(\d+) × (\d+)/).map(Number)
     }
-    const big = ((await listAll(BASE, api.token, patientId)) ?? []).filter((image) => image.originalId === noisy)
+    const big = ((await listAll(BASE, api, patientId)) ?? []).filter((image) => image.originalId === noisy)
     if (big[0]) created.push(big[0].id)
-    const bigBytes = big[0] ? await get(BASE, `/api/images/${big[0].id}`, api.token) : null
+    const bigBytes = big[0] ? await get(BASE, `/api/images/${big[0].id}`, api) : null
     const bigHeader = bigBytes ? pngHeader(bigBytes.body) : null
     check('after the explicit confirmation the copy is saved at exactly the offered size and within 10 MiB',
       big.length === 1 && bigHeader?.width === width && bigHeader?.height === height && bigBytes.body.length <= MAX_BYTES,

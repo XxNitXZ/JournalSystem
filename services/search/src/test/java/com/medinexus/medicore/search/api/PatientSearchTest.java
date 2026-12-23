@@ -48,7 +48,7 @@ class PatientSearchTest {
     WireMockServer fake;
 
     private static RequestSpecification asStaff() {
-        return given().cookie(TestTokens.COOKIE, TestTokens.user("STAFF"));
+        return given().auth().oauth2(TestTokens.user("STAFF"));
     }
 
     private static io.restassured.response.Response search(RequestSpecification request, String jsonBody) {
@@ -259,7 +259,7 @@ class PatientSearchTest {
 
     @Test
     void patientsMayNotSearchPatients() {
-        search(given().cookie(TestTokens.COOKIE, TestTokens.user("PATIENT")), "{\"name\":\"ander\"}")
+        search(given().auth().oauth2(TestTokens.user("PATIENT")), "{\"name\":\"ander\"}")
                 .then().statusCode(403);
         fake.verify(0, getRequestedFor(urlPathEqualTo(C5)));
     }

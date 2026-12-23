@@ -10,7 +10,7 @@ import { InvalidTokenError } from '../src/auth/tokens.ts'
 import { testApp, uploadForm } from './helpers/fakes.ts'
 import { png } from './helpers/images.ts'
 import { KEY, KEYCLOAK, keycloakClaims, keycloakKeys, keycloakToken, newKey } from './helpers/keycloak.ts'
-import { sign, TEST_SECRET, userToken } from './helpers/tokens.ts'
+import { oldLoginToken, serviceClaims, sign, TEST_SECRET } from './helpers/tokens.ts'
 import type { Claims } from './helpers/tokens.ts'
 
 const verify = tokenVerifier(TEST_SECRET, KEYCLOAK, keycloakKeys)
@@ -24,8 +24,9 @@ test('a valid token gives the account from account_id, its role and FHIR ids', a
   assert.equal((await verify(await keycloakToken('DOCTOR', { aud: ['account', 'medicore-api'] }))).kind, 'user')
 })
 
-test('MediCore\'s own tokens still work', async () => {
-  assert.equal((await verify(await userToken('DOCTOR'))).kind, 'user')
+test('of MediCore\'s own tokens only service tokens are accepted, not the old login\'s user tokens (NIT-1021)', async () => {
+  assert.deepEqual(await verify(await sign(serviceClaims('clinical'))), { kind: 'service', name: 'clinical' })
+  await assert.rejects(verify(await oldLoginToken('DOCTOR')), InvalidTokenError)
 })
 
 describe('correctly signed tokens with wrong claims are rejected', () => {

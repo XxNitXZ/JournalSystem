@@ -15,16 +15,12 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 
-import com.medinexus.medicore.auth.service.AuthenticationService;
 import com.medinexus.medicore.health.controller.HealthController;
 
-/** Web-layer CORS tests; no database required. */
+/** Web-layer CORS tests; no database required. Tokens travel in a header, so no credentials (cookies) are allowed. */
 @WebMvcTest(HealthController.class)
 @Import(SecurityConfig.class)
 class CorsConfigTest {
-
-    @MockitoBean
-    private AuthenticationService authenticationService;
 
     private static final String ALLOWED_ORIGIN = "http://localhost:5173";
     private static final String UNRELATED_ORIGIN = "http://unrelated.example";
@@ -41,7 +37,7 @@ class CorsConfigTest {
         mockMvc.perform(get("/api/health").header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ALLOWED_ORIGIN))
-                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"))
+                .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS))
                 .andExpect(content().json("{\"status\":\"UP\"}", JsonCompareMode.STRICT));
     }
 
@@ -60,7 +56,7 @@ class CorsConfigTest {
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ALLOWED_ORIGIN))
                 .andExpect(header().string("Access-Control-Allow-Methods", "GET,POST,PATCH"))
-                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
+                .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS));
 
         mockMvc.perform(options("/api/health")
                         .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
@@ -70,15 +66,15 @@ class CorsConfigTest {
     }
 
     @Test
-    void preflightFromAllowedOriginPermitsProfilePatchWithCsrfHeader() throws Exception {
+    void preflightFromAllowedOriginPermitsProfilePatchWithAToken() throws Exception {
         mockMvc.perform(options("/api/auth/profile")
                         .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
                         .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "PATCH")
-                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "content-type,x-csrf-token"))
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "content-type,authorization"))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ALLOWED_ORIGIN))
                 .andExpect(header().string("Access-Control-Allow-Methods", "GET,POST,PATCH"))
-                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
+                .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS));
     }
 
     @Test

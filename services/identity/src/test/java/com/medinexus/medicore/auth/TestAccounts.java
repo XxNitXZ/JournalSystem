@@ -18,7 +18,6 @@ public final class TestAccounts {
         account.setRole(role);
         account.setGivenName(givenName);
         account.setFamilyName(familyName);
-        account.setPasswordHash("{noop}unused");
         return account;
     }
 }

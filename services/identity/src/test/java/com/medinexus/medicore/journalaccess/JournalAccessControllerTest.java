@@ -38,8 +38,6 @@ import org.springframework.web.client.ResourceAccessException;
 
 import com.medinexus.medicore.auth.dto.UserDto;
 import com.medinexus.medicore.auth.entity.Role;
-import com.medinexus.medicore.auth.service.AccountTokenService;
-import com.medinexus.medicore.auth.service.AuthenticationService;
 import com.medinexus.medicore.config.SecurityConfig;
 import com.medinexus.medicore.journalaccess.dto.JournalAccessRequestDetail;
 import com.medinexus.medicore.journalaccess.dto.JournalAccessRequestSummary;
@@ -58,14 +56,7 @@ class JournalAccessControllerTest {
     private MockMvc mvc;
 
     @MockitoBean
-    private AuthenticationService authenticationService;
-
-    @MockitoBean
     private JournalAccessService service;
-
-    /** Renewing the cookie is tested in AuthenticationControllerTest; here we only check that it happens. */
-    @MockitoBean
-    private AccountTokenService accountTokens;
 
     private static UserDto user(Role role) {
         return new UserDto(42L, "user@example.test", role);
@@ -83,9 +74,6 @@ class JournalAccessControllerTest {
         when(service.statusFor(user(Role.PATIENT))).thenReturn(new JournalAccessStatusDto("PENDING"));
         mvc.perform(get("/api/journal-access/me").with(as(Role.PATIENT)))
                 .andExpect(status().isOk()).andExpect(content().json("{\"status\":\"PENDING\"}", true));
-        // Reading the status renews the token, so an approval takes effect without signing in again.
-        org.mockito.Mockito.verify(accountTokens).renew(org.mockito.ArgumentMatchers.eq(42L),
-                org.mockito.ArgumentMatchers.any());
     }
 
     @ParameterizedTest

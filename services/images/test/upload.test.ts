@@ -6,20 +6,20 @@ import { REQUEST_TIMEOUT_MS } from '../src/app.ts'
 import { encodedJpeg, executable, firstScanStart, flipByte, jpeg, largePng, png, pngOfSize } from './helpers/images.ts'
 import { MAX_IMAGE_BYTES, multipart, testApp, uploadForm } from './helpers/fakes.ts'
 import type { Part, TestApp } from './helpers/fakes.ts'
-import { userToken } from './helpers/tokens.ts'
+import { keycloakToken } from './helpers/keycloak.ts'
 
 let t: TestApp
 let doctor: string
 beforeEach(async () => {
   t = await testApp()
-  doctor = await userToken('DOCTOR')
+  doctor = await keycloakToken('DOCTOR')
 })
 afterEach(async () => { await t.app.close() })
 
 async function post(form: { payload: Buffer; headers: Record<string, string> }, token = doctor) {
   return t.app.inject({
     method: 'POST', url: '/api/images', payload: form.payload,
-    headers: { ...form.headers, cookie: `medicore_token=${token}` },
+    headers: { ...form.headers, authorization: `Bearer ${token}` },
   })
 }
 const upload = (file: Buffer | undefined, patientId: string | undefined, filename?: string, type?: string) =>
@@ -217,7 +217,7 @@ describe('rejected uploads store nothing', () => {
     for (const [type, body] of [['application/json', '{"patientId":"pat-1"}'], ['image/png', png()]] as const) {
       const response = await t.app.inject({
         method: 'POST', url: '/api/images', payload: body,
-        headers: { 'content-type': type, cookie: `medicore_token=${doctor}` },
+        headers: { 'content-type': type, authorization: `Bearer ${doctor}` },
       })
       assertError(response, 415)
     }
@@ -274,7 +274,7 @@ describe('other routes', () => {
     const created = await upload(file, 'pat-1')
     assert.equal(created.statusCode, 201)
     const id = created.json<{ id: string }>().id
-    const headers = { cookie: `medicore_token=${doctor}` }
+    const headers = { authorization: `Bearer ${doctor}` }
     const list = await t.app.inject({ method: 'GET', url: '/api/images?patientId=pat-1', headers })
     assert.equal(list.statusCode, 200)
     assert.deepEqual(list.json<{ images: unknown[] }>().images, [created.json()])
@@ -286,7 +286,7 @@ describe('other routes', () => {
   test('there is no way to change or delete an image (an annotation is a new image): 404 ApiError', async () => {
     for (const method of ['PUT', 'PATCH', 'DELETE'] as const) {
       const response = await t.app.inject({
-        method, url: '/api/images/00000000-0000-4000-8000-000000000001', headers: { cookie: `medicore_token=${doctor}` },
+        method, url: '/api/images/00000000-0000-4000-8000-000000000001', headers: { authorization: `Bearer ${doctor}` },
       })
       assertError(response, 404)
     }

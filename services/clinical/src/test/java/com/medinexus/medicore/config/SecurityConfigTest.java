@@ -121,9 +121,9 @@ class SecurityConfigTest {
     @Autowired
     private MockMvc mvc;
 
-    /** NIT-981, NIT-1019: the same principal and role rules as with MediCore's own token; the id is account_id. */
+    /** NIT-981, NIT-1019: the principal and role rules; the id is account_id. */
     @Test
-    void aKeycloakTokenGivesTheSamePrincipalAndRoleRules() throws Exception {
+    void aKeycloakTokenGivesThePrincipalAndRoleRules() throws Exception {
         mvc.perform(get("/api/patients/me").header("Authorization", "Bearer " + KEYCLOAK.token("PATIENT", 42)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(42))
                 .andExpect(jsonPath("$.email").value("anna@example.test"))
@@ -145,12 +145,11 @@ class SecurityConfigTest {
     }
 
     private static String userToken(Role role) {
-        return TestTokens.tokens().userToken(new UserClaims(42L, "user@example.com", role, "Anna", "Testsson",
-                role == Role.PATIENT ? "syn-patient-1" : null, role == Role.PATIENT ? null : "syn-pract-1"));
+        return KEYCLOAK.token(role.name(), 42, claims -> claims.claim("email", "user@example.com"));
     }
 
-    private static Cookie cookie(Role role) {
-        return new Cookie(TestTokens.COOKIE, userToken(role));
+    private static MockHttpServletRequestBuilder as(Role role, MockHttpServletRequestBuilder request) {
+        return bearer(request, userToken(role));
     }
 
     private static String serviceToken() {
@@ -161,13 +160,11 @@ class SecurityConfigTest {
         return request.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
     }
 
-    /** A token with the right shape but signed or issued differently. */
+    /** A service token with the right shape but signed or issued differently. */
     private static String foreignToken(String secret, String issuer, Instant now) {
-        JwtProperties properties = new JwtProperties(secret, Duration.ofMinutes(30), Duration.ofSeconds(60),
-                TestTokens.COOKIE, issuer, false);
+        JwtProperties properties = new JwtProperties(secret, Duration.ofSeconds(60), issuer);
         return new JwtTokenService(new JwtSecurityConfig().jwtEncoder(properties), properties,
-                java.time.Clock.fixed(now, ZoneOffset.UTC))
-                .userToken(new UserClaims(42L, "user@example.com", Role.DOCTOR, null, null, null, null));
+                java.time.Clock.fixed(now, ZoneOffset.UTC)).serviceToken("identity");
     }
 
     // ---------- Health (Kubernetes probes) ----------
@@ -182,19 +179,19 @@ class SecurityConfigTest {
                 .andExpect(jsonPath("$.details").doesNotExist());
     }
 
+    /** NIT-1021: the old login's cookie means nothing any more, whatever token is in it. */
     @Test
-    void anExpiredCookieDoesNotBreakTheHealthCheck() throws Exception {
-        // A probe never sends a cookie, but a browser might; a public endpoint ignores an unusable token.
-        String expired = TestTokens.tokens(Instant.now().minus(Duration.ofHours(2))).userToken(
-                new UserClaims(42L, "user@example.com", Role.DOCTOR, null, null, null, null));
-        mvc.perform(get("/actuator/health").cookie(new Cookie(TestTokens.COOKIE, expired))).andExpect(status().isOk());
+    void aCookieIsNeverRead() throws Exception {
+        mvc.perform(get("/actuator/health").cookie(new Cookie("medicore_token", "garbage"))).andExpect(status().isOk());
+        mvc.perform(get("/api/patients/me").cookie(new Cookie("medicore_token", userToken(Role.PATIENT))))
+                .andExpect(status().isUnauthorized());
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"/actuator/env", "/actuator/info", "/actuator/beans", "/actuator/configprops"})
     void otherActuatorEndpointsAreNotReachableEvenWithAToken(String path) throws Exception {
         mvc.perform(bearer(get(path), serviceToken())).andExpect(status().isForbidden()).andExpect(genericError());
-        mvc.perform(get(path).cookie(cookie(Role.DOCTOR))).andExpect(status().isForbidden());
+        mvc.perform(as(Role.DOCTOR, get(path))).andExpect(status().isForbidden());
     }
 
     // ---------- No token, invalid tokens ----------
@@ -207,18 +204,19 @@ class SecurityConfigTest {
     }
 
     @Test
-    void invalidTokensGet401WhetherSentAsCookieOrBearer() throws Exception {
+    void invalidTokensGet401() throws Exception {
         Instant now = Instant.now();
         String otherKey = "another-secret-that-is-at-least-32-bytes-long-0123456789";
         Map<String, String> invalid = Map.of(
                 "not a JWT", "not-a-jwt",
                 "signed with another key", foreignToken(otherKey, "medicore", now),
                 "another issuer", foreignToken(TestTokens.SECRET, "someone-else", now),
-                "expired", TestTokens.tokens(now.minus(Duration.ofHours(2))).userToken(
+                "expired", foreignToken(TestTokens.SECRET, "medicore", now.minus(Duration.ofHours(2))),
+                "a user token of the old login", TestTokens.oldLoginToken(
                         new UserClaims(42L, "user@example.com", Role.PATIENT, null, null, null, null)),
                 "tampered payload", tamper(userToken(Role.PATIENT)));
         for (Map.Entry<String, String> token : invalid.entrySet()) {
-            mvc.perform(get("/api/patients/me").cookie(new Cookie(TestTokens.COOKIE, token.getValue())))
+            mvc.perform(bearer(get("/api/patients/me"), token.getValue()))
                     .andExpect(status().isUnauthorized()).andExpect(genericError());
             mvc.perform(bearer(get("/internal/patients/registered"), token.getValue()))
                     .andExpect(status().isUnauthorized()).andExpect(genericError());
@@ -237,19 +235,13 @@ class SecurityConfigTest {
     // ---------- Valid tokens: principal and role mapping ----------
 
     @Test
-    void aUserCookieBecomesTheUserDtoPrincipalWithItsRole() throws Exception {
-        mvc.perform(get("/api/patients/me").cookie(cookie(Role.PATIENT)))
+    void aUserTokenBecomesTheUserDtoPrincipalWithItsRole() throws Exception {
+        mvc.perform(as(Role.PATIENT, get("/api/patients/me")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(42))
                 .andExpect(jsonPath("$.email").value("user@example.com"))
                 .andExpect(jsonPath("$.role").value("PATIENT"))
                 .andExpect(jsonPath("$.authorities").value("ROLE_PATIENT"));
-    }
-
-    @Test
-    void aUserTokenAsBearerHeaderIsAcceptedToo() throws Exception {
-        mvc.perform(bearer(get("/api/patients/me"), userToken(Role.PATIENT)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("PATIENT"));
     }
 
     @Test
@@ -262,7 +254,7 @@ class SecurityConfigTest {
 
     @Test
     void noSessionAndNoCookieAreCreated() throws Exception {
-        MvcResult result = mvc.perform(get("/api/patients/me").cookie(cookie(Role.PATIENT)))
+        MvcResult result = mvc.perform(as(Role.PATIENT, get("/api/patients/me")))
                 .andExpect(status().isOk())
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
                 .andReturn();
@@ -274,7 +266,7 @@ class SecurityConfigTest {
     @ParameterizedTest
     @EnumSource(Role.class)
     void userTokensNeverReachInternalEndpoints(Role role) throws Exception {
-        mvc.perform(get("/internal/patients/registered").cookie(cookie(role)))
+        mvc.perform(as(role, get("/internal/patients/registered")))
                 .andExpect(status().isForbidden()).andExpect(genericError());
         mvc.perform(bearer(request(HttpMethod.POST, "/internal/registry/p1"), userToken(role)))
                 .andExpect(status().isForbidden());
@@ -290,7 +282,7 @@ class SecurityConfigTest {
     @ParameterizedTest
     @MethodSource("routeDecisions")
     void eachRouteAllowsOnlyItsRoles(Role role, String method, String path, boolean allowed) throws Exception {
-        MvcResult result = mvc.perform(request(HttpMethod.valueOf(method), path).cookie(cookie(role))).andReturn();
+        MvcResult result = mvc.perform(as(role, request(HttpMethod.valueOf(method), path))).andReturn();
         int status = result.getResponse().getStatus();
         if (allowed) {
             // Security let it through. No controller is loaded in this test, so Spring MVC answers 404 (or 405 for a
@@ -324,7 +316,7 @@ class SecurityConfigTest {
     @ParameterizedTest
     @MethodSource("deniedForEveryRole")
     void pathsAndMethodsWithoutARuleAreDeniedForEveryRole(Role role, String method, String path) throws Exception {
-        mvc.perform(request(HttpMethod.valueOf(method), path).cookie(cookie(role)))
+        mvc.perform(as(role, request(HttpMethod.valueOf(method), path)))
                 .andExpect(status().isForbidden()).andExpect(genericError());
     }
 
@@ -355,17 +347,11 @@ class SecurityConfigTest {
 
     private static Stream<Arguments> malformedClaims() {
         return Stream.of(
-                Arguments.of("unknown role", Map.of("sub", "42", "typ", "user", "role", "ADMIN", "email", "a@example.test")),
-                Arguments.of("user claiming SERVICE", Map.of("sub", "42", "typ", "user", "role", "SERVICE",
+                Arguments.of("a user, which only Keycloak may issue", Map.of("sub", "42", "typ", "user", "role", "DOCTOR",
                         "email", "a@example.test")),
-                Arguments.of("user without e-mail", Map.of("sub", "42", "typ", "user", "role", "DOCTOR")),
-                Arguments.of("non-numeric account id", Map.of("sub", "abc", "typ", "user", "role", "DOCTOR",
-                        "email", "a@example.test")),
-                Arguments.of("account id 0", Map.of("sub", "0", "typ", "user", "role", "DOCTOR", "email", "a@example.test")),
-                Arguments.of("no role", Map.of("sub", "42", "typ", "user", "email", "a@example.test")),
-                Arguments.of("unknown token type", Map.of("sub", "42", "typ", "admin", "role", "DOCTOR",
-                        "email", "a@example.test")),
-                Arguments.of("no token type", Map.of("sub", "42", "role", "DOCTOR", "email", "a@example.test")),
+                Arguments.of("no role", Map.of("sub", "identity", "typ", "service")),
+                Arguments.of("unknown token type", Map.of("sub", "identity", "typ", "admin", "role", "SERVICE")),
+                Arguments.of("no token type", Map.of("sub", "identity", "role", "SERVICE")),
                 Arguments.of("service with a user role", Map.of("sub", "identity", "typ", "service", "role", "DOCTOR")),
                 Arguments.of("service with a bad name", Map.of("sub", "Identity Service", "typ", "service",
                         "role", "SERVICE")));
@@ -376,7 +362,7 @@ class SecurityConfigTest {
     void correctlySignedTokensWithMalformedClaimsAreRejectedWith401(String name, Map<String, Object> claims)
             throws Exception {
         String token = signedWithClaims(claims);
-        mvc.perform(get("/api/patients/me").cookie(new Cookie(TestTokens.COOKIE, token)))
+        mvc.perform(bearer(get("/api/patients/me"), token))
                 .andExpect(status().isUnauthorized()).andExpect(genericError());
         mvc.perform(bearer(get("/internal/patients/registered"), token))
                 .andExpect(status().isUnauthorized()).andExpect(genericError());
@@ -385,18 +371,15 @@ class SecurityConfigTest {
     @Test
     void theShapeCheckDoesNotRejectAWellFormedTokenBuiltTheSameWay() throws Exception {
         // Control for the test above: the same builder with correct claims gets through.
-        String token = signedWithClaims(Map.of("sub", "42", "typ", "user", "role", "PATIENT", "email", "a@example.test"));
-        mvc.perform(get("/api/patients/me").cookie(new Cookie(TestTokens.COOKIE, token)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("PATIENT"));
+        String token = signedWithClaims(Map.of("sub", "identity", "typ", "service", "role", "SERVICE"));
+        mvc.perform(bearer(get("/internal/patients/registered"), token)).andExpect(status().isOk());
     }
 
     @Test
     void theVerifiedJwtStaysTheCredentialsSoSignedInAccountsCanReadItsClaims() throws Exception {
         // NIT-334 regression: a ProviderManager that erases credentials left SignedInAccounts without the token, so
         // every clinical user request was refused with 403 (D1 reads role and FHIR links from this Jwt).
-        mvc.perform(get("/api/patients/me").cookie(cookie(Role.PATIENT)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.credentials").value("jwt:42"));
-        mvc.perform(bearer(get("/api/patients/me"), userToken(Role.PATIENT)))
+        mvc.perform(as(Role.PATIENT, get("/api/patients/me")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.credentials").value("jwt:42"));
     }
 

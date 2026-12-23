@@ -21,8 +21,8 @@ import org.springframework.security.oauth2.jwt.MappedJwtClaimSetConverter;
 import com.medinexus.medicore.auth.entity.Role;
 
 /**
- * Translates the claims of a Keycloak access token into the ones MediCore's own user tokens have, so everything after
- * the decoder (principal, role rules, {@code SignedInAccounts}) treats both the same (NIT-981, NIT-1019):
+ * Translates the claims of a Keycloak access token into MediCore's own names, which everything after
+ * the decoder reads (principal, role rules, {@code SignedInAccounts}) (NIT-981, NIT-1019):
  *
  * <table>
  *   <tr><td>{@code account_id}</td><td>→ {@code sub}: MediCore's account id. Keycloak's own {@code sub} is its

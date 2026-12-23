@@ -22,10 +22,7 @@ import com.medinexus.medicore.auth.dto.AccountProfileDto;
 import com.medinexus.medicore.auth.dto.ProfileUpdateRequest;
 import com.medinexus.medicore.auth.dto.UserDto;
 import com.medinexus.medicore.auth.service.AccountChangeException;
-import com.medinexus.medicore.auth.service.AccountTokenService;
 import com.medinexus.medicore.auth.service.ProfileService;
-
-import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * The signed-in user's own account; requires a signed-in user ({@code SecurityConfig}).
@@ -44,11 +41,9 @@ import jakarta.servlet.http.HttpServletResponse;
 public class ProfileController {
 
     private final ProfileService profileService;
-    private final AccountTokenService accountTokens;
 
-    public ProfileController(ProfileService profileService, AccountTokenService accountTokens) {
+    public ProfileController(ProfileService profileService) {
         this.profileService = profileService;
-        this.accountTokens = accountTokens;
     }
 
     @GetMapping("/profile")
@@ -58,17 +53,13 @@ public class ProfileController {
 
     @PatchMapping("/profile")
     public AccountProfileDto updateProfile(@AuthenticationPrincipal UserDto principal,
-            Authentication authentication, @RequestBody Map<String, Object> body, HttpServletResponse response) {
-        ProfileService.ContactChange change = profileService.updateContact(principal, ProfileUpdateRequest.from(body),
-                signedInAt(authentication));
-        // The e-mail may have changed, and it is a token claim: issue a new token with the stored values.
-        accountTokens.renew(change.principal().id(), response);
-        return change.profile();
+            Authentication authentication, @RequestBody Map<String, Object> body) {
+        return profileService.updateContact(principal, ProfileUpdateRequest.from(body), signedInAt(authentication));
     }
 
     /**
      * When the user last entered their password, from the token's {@code auth_time}. Renewing a token doesn't change it.
-     * Null for the old login's cookie. Needs the token as the credentials; SecurityConfig keeps it there.
+     * Null if the token doesn't say. Needs the token as the credentials; SecurityConfig keeps it there.
      */
     private static Instant signedInAt(Authentication authentication) {
         return authentication.getCredentials() instanceof Jwt token

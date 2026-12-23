@@ -13,8 +13,8 @@ import com.nimbusds.jose.jwk.source.RateLimitReachedException;
 import com.nimbusds.jwt.JWTParser;
 
 /**
- * Accepts two kinds of token while MediCore moves its login to Keycloak (NIT-981): Keycloak's, and MediCore's own (the
- * login cookie until MediPortal has switched, service tokens until NIT-1005).
+ * Accepts two kinds of token: users' from Keycloak (NIT-981), and MediCore's own for calls between services (until
+ * NIT-1005). A user token that MediCore signed itself, as the old login did, is refused (NIT-1021).
  *
  * <p>The {@code iss} claim is read <b>before</b> anything is verified, and only to choose the decoder. That is safe:
  * each decoder then checks the signature with its own key and algorithm only (Keycloak RS256, MediCore HS256) and

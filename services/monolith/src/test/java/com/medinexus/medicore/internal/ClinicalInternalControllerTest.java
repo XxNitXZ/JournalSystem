@@ -36,8 +36,9 @@ import com.medinexus.medicore.fhir.client.FhirPractitionerClient;
 import com.medinexus.medicore.fhir.client.FhirServerException;
 import com.medinexus.medicore.fhir.mapper.PatientMapper;
 import com.medinexus.medicore.patient.registry.PatientRegistry;
+import com.medinexus.medicore.oldlogin.OldLoginTestTokens;
 import com.medinexus.medicore.security.jwt.TestTokens;
-import com.medinexus.medicore.security.jwt.UserClaims;
+import com.medinexus.medicore.oldlogin.UserClaims;
 
 /** The Clinical internal API C1–C4 as the monolith serves it for Identity (docs/architecture.md §12, NIT-330). */
 @WebMvcTest(ClinicalInternalController.class)
@@ -78,7 +79,7 @@ class ClinicalInternalControllerTest {
     void onlyServiceTokensGetIn() throws Exception {
         mvc.perform(get("/internal/patients/fhir-1")).andExpect(status().isUnauthorized()).andExpect(genericError());
         for (Role role : Role.values()) {
-            mvc.perform(get("/internal/patients/fhir-1").cookie(TestTokens.cookieFor(
+            mvc.perform(get("/internal/patients/fhir-1").cookie(OldLoginTestTokens.cookieFor(
                     new UserClaims(42L, "user@example.test", role, null, null, null, null))))
                     .andExpect(status().isForbidden()).andExpect(genericError());
         }

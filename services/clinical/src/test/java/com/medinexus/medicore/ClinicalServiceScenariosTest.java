@@ -86,6 +86,7 @@ class ClinicalServiceScenariosTest {
 
     @DynamicPropertySource
     static void neighbours(DynamicPropertyRegistry registry) throws IOException {
+        registry.add("medinexus.keycloak.jwk-set-uri", TestTokens::keysUrl);
         fhir = LocalFhirServer.start();
         identity = new FakeIdentity();
         registry.add("medinexus.fhir.base-url", fhir::baseUrl);
@@ -170,17 +171,17 @@ class ClinicalServiceScenariosTest {
     }
 
     private static String doctor() {
-        return TestTokens.tokens().userToken(new UserClaims(7L, "doctor@example.test", Role.DOCTOR, "Doktor",
+        return TestTokens.userToken(new UserClaims(7L, "doctor@example.test", Role.DOCTOR, "Doktor",
                 "Testsson", null, DOCTOR_PRACTITIONER));
     }
 
     private static String staff() {
-        return TestTokens.tokens().userToken(new UserClaims(8L, "staff@example.test", Role.STAFF, "Personal",
+        return TestTokens.userToken(new UserClaims(8L, "staff@example.test", Role.STAFF, "Personal",
                 "Testsson", null, null));
     }
 
     private static String patientToken(String fhirPatientId) {
-        return TestTokens.tokens().userToken(new UserClaims(21L, "patient@example.test", Role.PATIENT, "Patient",
+        return TestTokens.userToken(new UserClaims(21L, "patient@example.test", Role.PATIENT, "Patient",
                 "Syntetsson", fhirPatientId, null));
     }
 
@@ -188,23 +189,21 @@ class ClinicalServiceScenariosTest {
         return TestTokens.tokens().serviceToken(service);
     }
 
-    private HttpResponse<String> call(String method, String path, String cookieToken, String bearerToken, String body)
-            throws Exception {
+    private HttpResponse<String> call(String method, String path, String token, String body) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .timeout(Duration.ofSeconds(20))
                 .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofString(body));
         if (body != null) request.header("Content-Type", "application/json");
-        if (cookieToken != null) request.header("Cookie", TestTokens.COOKIE + "=" + cookieToken);
-        if (bearerToken != null) request.header("Authorization", "Bearer " + bearerToken);
+        if (token != null) request.header("Authorization", "Bearer " + token);
         try (HttpClient client = HttpClient.newHttpClient()) {
             return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
         }
     }
 
-    /** A signed-in browser: the token in the HttpOnly cookie, as MediPortal sends it. */
+    /** A signed-in user with their Keycloak token, as MediPortal sends it. */
     private HttpResponse<String> asUser(String method, String path, String token, String body) throws Exception {
-        return call(method, path, token, null, body);
+        return call(method, path, token, body);
     }
 
     private static <T> T json(HttpResponse<String> response, String path) {
@@ -249,8 +248,8 @@ class ClinicalServiceScenariosTest {
         String body = """
                 {"personnummer":"199001012385","family":"Testsson","given":["Tolvan"],"gender":"FEMALE"}""";
         assertThat(asUser("POST", "/api/patients", patientToken(OWN_PATIENT), body).statusCode()).isEqualTo(403);
-        assertThat(call("POST", "/api/patients", null, serviceToken("identity"), body).statusCode()).isEqualTo(403);
-        assertThat(call("POST", "/api/patients", null, null, body).statusCode()).isEqualTo(401);
+        assertThat(call("POST", "/api/patients", serviceToken("identity"), body).statusCode()).isEqualTo(403);
+        assertThat(call("POST", "/api/patients", null, body).statusCode()).isEqualTo(401);
         assertThat(fhir.count("Patient")).isEqualTo(patientsBefore);
         assertThat(identity.calls).isEmpty();
     }
@@ -298,8 +297,8 @@ class ClinicalServiceScenariosTest {
 
     @Test
     void scenarioB_expiredTamperedAndForeignTokensAreRejected() throws Exception {
-        String expired = TestTokens.tokens(Instant.now().minus(Duration.ofHours(2)))
-                .userToken(new UserClaims(21L, "patient@example.test", Role.PATIENT, "P", "S", OWN_PATIENT, null));
+        String expired = TestTokens.userToken(new UserClaims(21L, "patient@example.test", Role.PATIENT, "P", "S",
+                OWN_PATIENT, null), Instant.now().minus(Duration.ofHours(2)));
         String valid = patientToken(OWN_PATIENT);
         int fhirBefore = fhir.requests().size();
         String[] parts = valid.split("\\.");
@@ -371,7 +370,7 @@ class ClinicalServiceScenariosTest {
     @Test
     void scenarioC_serviceTokensAreNotUsers() throws Exception {
         for (String path : List.of("/api/patients/me", "/api/practitioners", "/api/patients/" + OWN_PATIENT)) {
-            assertThat(call("GET", path, null, serviceToken("identity"), null).statusCode()).as(path).isEqualTo(403);
+            assertThat(call("GET", path, serviceToken("identity"), null).statusCode()).as(path).isEqualTo(403);
         }
     }
 
@@ -496,14 +495,13 @@ class ClinicalServiceScenariosTest {
     void internalRoutesNeedAServiceTokenAndRejectUsers() throws Exception {
         for (String path : List.of("/internal/patients/registered?personnummer=" + OWN_PERSONNUMMER,
                 "/internal/patients/" + OWN_PATIENT, "/internal/practitioners/" + DOCTOR_PRACTITIONER)) {
-            assertThat(call("GET", path, null, null, null).statusCode()).as(path).isEqualTo(401);
-            assertThat(call("GET", path, doctor(), null, null).statusCode()).as(path).isEqualTo(403);
-            assertThat(call("GET", path, null, doctor(), null).statusCode()).as(path).isEqualTo(403);
-            assertThat(call("GET", path, null, patientToken(OWN_PATIENT), null).statusCode()).as(path)
+            assertThat(call("GET", path, null, null).statusCode()).as(path).isEqualTo(401);
+            assertThat(call("GET", path, doctor(), null).statusCode()).as(path).isEqualTo(403);
+            assertThat(call("GET", path, patientToken(OWN_PATIENT), null).statusCode()).as(path)
                     .isEqualTo(403);
         }
         registry.remove(OTHER_PATIENT);
-        assertThat(call("POST", "/internal/registry/" + OTHER_PATIENT, null, doctor(), null).statusCode())
+        assertThat(call("POST", "/internal/registry/" + OTHER_PATIENT, doctor(), null).statusCode())
                 .isEqualTo(403);
         assertThat(registry).doesNotContainKey(OTHER_PATIENT);
     }

@@ -24,6 +24,8 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -38,8 +40,7 @@ import com.medinexus.medicore.auth.controller.AuthenticationController;
 import com.medinexus.medicore.auth.controller.RegistrationController;
 import com.medinexus.medicore.auth.dto.UserDto;
 import com.medinexus.medicore.auth.entity.Role;
-import com.medinexus.medicore.auth.service.AccountTokenService;
-import com.medinexus.medicore.auth.service.AuthenticationService;
+import com.medinexus.medicore.auth.service.ProfileService;
 import com.medinexus.medicore.auth.service.RegistrationService;
 import com.medinexus.medicore.health.controller.HealthController;
 import com.medinexus.medicore.security.jwt.TestTokens;
@@ -47,29 +48,23 @@ import com.medinexus.medicore.security.jwt.TestTokens;
 @WebMvcTest({AuthenticationController.class, RegistrationController.class, HealthController.class})
 @Import(SecurityConfig.class)
 class SecurityRouteAccessTest {
+    @DynamicPropertySource
+    static void keycloakKeys(DynamicPropertyRegistry registry) {
+        registry.add("medinexus.keycloak.jwk-set-uri", TestTokens::keysUrl);
+    }
 
     @Autowired
     private MockMvc mvc;
 
     @MockitoBean
-    private AuthenticationService authenticationService;
-
-    @MockitoBean
     private RegistrationService registrationService;
 
-    /** Issuing the cookie is tested in AuthenticationControllerTest; here only the route rules matter. */
     @MockitoBean
-    private AccountTokenService accountTokens;
-
-    /** Role of the stored account that the mocked token service returns. */
-    private Role currentRole = Role.PATIENT;
+    private ProfileService profileService;
 
     @BeforeEach
     void accountExists() {
-        when(accountTokens.renew(eq(42L), any())).thenAnswer(call -> Optional.of(
-                new UserDto(42L, "user@example.com", currentRole)));
-        when(accountTokens.issue(eq(42L), any())).thenAnswer(call -> Optional.of(
-                new UserDto(42L, "user@example.com", currentRole)));
+        when(profileService.signedIn(any())).thenAnswer(call -> Optional.of(call.getArgument(0)));
     }
 
     @ParameterizedTest
@@ -90,20 +85,23 @@ class SecurityRouteAccessTest {
     }
 
     @Test
-    void publicRegistrationAndLoginRemainAvailable() throws Exception {
+    void registrationIsPublic() throws Exception {
         UserDto user = new UserDto(42L, "user@example.com", Role.PATIENT);
         when(registrationService.register(user.email(), "password", Role.PATIENT, "Anna", "Testsson", "182003151236", null)).thenReturn(user);
-        when(authenticationService.authenticate(user.email(), "password")).thenReturn(user);
         mvc.perform(post("/api/auth/register").with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"email":"user@example.com","password":"password","role":"PATIENT","givenName":"Anna","familyName":"Testsson","personnummer":"182003151236"}
                                 """))
                 .andExpect(status().isCreated());
-        mvc.perform(post("/api/auth/login").with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"email":"user@example.com","password":"password"}
-                                """))
-                .andExpect(status().isOk());
+    }
+
+    /** NIT-1021: the endpoint is gone, so a password sent there leads nowhere. */
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/auth/login", "/api/auth/logout"})
+    void theOldLoginIsGone(String path) throws Exception {
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"user@example.com\",\"password\":\"password\"}"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -115,7 +113,6 @@ class SecurityRouteAccessTest {
     @ParameterizedTest
     @EnumSource(Role.class)
     void meAllowsEveryAuthenticatedRole(Role role) throws Exception {
-        currentRole = role;
         UserDto user = new UserDto(42L, "user@example.com", role);
         mvc.perform(get("/api/auth/me").with(authentication(
                         UsernamePasswordAuthenticationToken.authenticated(user, null,
@@ -138,7 +135,8 @@ class SecurityRouteAccessTest {
 
     private static Stream<Arguments> deniedRequestsForEveryRole() {
         return Arrays.stream(Role.values()).flatMap(role -> Stream.of(
-                new String[] {"GET", "/api/auth/login"}, new String[] {"GET", "/api/auth/register"},
+                new String[] {"GET", "/api/auth/login"}, new String[] {"POST", "/api/auth/login"},
+                new String[] {"POST", "/api/auth/logout"}, new String[] {"GET", "/api/auth/register"},
                 new String[] {"POST", "/api/auth/me"}, new String[] {"POST", "/api/auth/csrf"}, new String[] {"GET", "/api/auth/csrf"},
                 new String[] {"POST", "/api/health"}, new String[] {"POST", "/v3/api-docs"},
                 new String[] {"POST", "/swagger-ui/index.html"}, new String[] {"GET", "/api/auth/logout"},
@@ -155,10 +153,10 @@ class SecurityRouteAccessTest {
     @ParameterizedTest
     @EnumSource(Role.class)
     void internalEndpointsRejectEveryUserToken(Role role) throws Exception {
-        // /internal/** is for service tokens only (docs/architecture.md §6); a real, valid user cookie is refused.
-        var cookie = TestTokens.cookieFor(new com.medinexus.medicore.security.jwt.UserClaims(42L, "user@example.com",
+        // /internal/** is for service tokens only (docs/architecture.md §6); a real, valid user token is refused.
+        String user = TestTokens.bearer(new com.medinexus.medicore.security.jwt.UserClaims(42L, "user@example.com",
                 role, null, null, null, null));
-        mvc.perform(get("/internal/users").cookie(cookie)).andExpect(status().isForbidden());
+        mvc.perform(get("/internal/users").header("Authorization", user)).andExpect(status().isForbidden());
         mvc.perform(get("/internal/users")).andExpect(status().isUnauthorized());
     }
 

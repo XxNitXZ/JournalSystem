@@ -31,9 +31,9 @@ import com.nimbusds.jose.proc.SecurityContext;
 import com.nimbusds.jose.util.DefaultResourceRetriever;
 
 /**
- * Beans for JWT authentication. User tokens come from Keycloak and are verified with its public keys (NIT-981). During
- * the move to Keycloak, MediCore's own tokens (login cookie, service calls) are still signed and verified with the
- * HS256 key from {@code medinexus.jwt.secret}.
+ * Beans for JWT authentication. User tokens come from Keycloak and are verified with its public keys (NIT-981). The
+ * services' own tokens for calls to each other are signed and verified with the HS256 key from
+ * {@code medinexus.jwt.secret} until NIT-1005.
  * Self-contained so it can move to the shared {@code common} module (NIT-788) and be imported by every service.
  */
 @Configuration(proxyBeanMethods = false)
@@ -45,7 +45,7 @@ public class JwtSecurityConfig {
         return new NimbusJwtEncoder(new ImmutableSecret<>(signingKey(properties)));
     }
 
-    /** Every request's token goes through here: Keycloak's or MediCore's own, chosen by issuer. */
+    /** Every request's token goes through here: a user's from Keycloak or another service's, chosen by issuer. */
     @Bean
     public JwtDecoder jwtDecoder(JwtProperties properties, KeycloakProperties keycloak) {
         return new IssuerRoutingJwtDecoder(keycloak.issuer(), keycloakDecoder(keycloak), medicoreDecoder(properties));
@@ -62,7 +62,8 @@ public class JwtSecurityConfig {
         decoder.setClaimSetConverter(new KeycloakClaimsConverter());
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                 JwtValidators.createDefaultWithIssuer(keycloak.issuer()),
-                new JwtAudienceValidator(keycloak.audience()), new MediCoreClaimsValidator()));
+                new JwtAudienceValidator(keycloak.audience()),
+                new MediCoreClaimsValidator(JwtTokenService.TYPE_USER)));
         return decoder;
     }
 
@@ -84,24 +85,20 @@ public class JwtSecurityConfig {
         }
     }
 
-    /** Verifies MediCore's own token: HS256 signature, expiry (60 s clock skew), issuer and claim shape. */
+    /** Verifies a service token: HS256 signature, expiry (60 s clock skew), issuer and claim shape. Never a user. */
     private static JwtDecoder medicoreDecoder(JwtProperties properties) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(signingKey(properties))
                 .macAlgorithm(MacAlgorithm.HS256)
                 .build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
-                JwtValidators.createDefaultWithIssuer(properties.issuer()), new MediCoreClaimsValidator()));
+                JwtValidators.createDefaultWithIssuer(properties.issuer()),
+                new MediCoreClaimsValidator(JwtTokenService.TYPE_SERVICE)));
         return decoder;
     }
 
     @Bean
     public JwtTokenService jwtTokenService(JwtEncoder encoder, JwtProperties properties) {
         return new JwtTokenService(encoder, properties, Clock.systemUTC());
-    }
-
-    @Bean
-    public CookieBearerTokenResolver cookieBearerTokenResolver(JwtProperties properties, JwtDecoder decoder) {
-        return new CookieBearerTokenResolver(properties.cookieName(), decoder);
     }
 
     @Bean

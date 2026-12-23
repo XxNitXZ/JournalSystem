@@ -18,6 +18,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.medinexus.medicore.auth.dto.UserDto;
@@ -28,6 +30,7 @@ import com.medinexus.medicore.clinicalapi.ClinicalClient;
 import com.medinexus.medicore.journalaccess.dto.JournalAccessRequestDetail;
 import com.medinexus.medicore.journalaccess.dto.JournalAccessRequestSummary;
 import com.medinexus.medicore.journalaccess.dto.JournalAccessStatusDto;
+import com.medinexus.medicore.keycloak.KeycloakUsers;
 
 /**
  * Journal access requests: created only when a PATIENT asks for access ({@link #requestAccess}), reviewed by
@@ -39,7 +42,8 @@ import com.medinexus.medicore.journalaccess.dto.JournalAccessStatusDto;
  * decided while it is still PENDING, and the account is only linked while it is still an unlinked PATIENT
  * ({@code UserRepository.assignPatientIfUnlinked}, the conditional update also used by
  * {@code AccountFhirIdentityService}); the unique constraint on {@code users.fhir_patient_id} stops a second
- * account. If any step fails, nothing is changed. Logs contain request and account IDs only.
+ * account. The link is then also set on the patient's Keycloak user, from where it
+ * reaches their token (NIT-1020). If any step fails, nothing is changed. Logs contain request and account IDs only.
  */
 @Service
 public class JournalAccessService {
@@ -50,21 +54,24 @@ public class JournalAccessService {
     private final UserRepository users;
     private final ClinicalClient clinical;
     private final JournalAccessMatcher matcher;
+    private final KeycloakUsers keycloakUsers;
     private final TransactionTemplate transactions;
     private final Clock clock;
 
     @Autowired
     public JournalAccessService(JournalAccessRequestRepository requests, UserRepository users, ClinicalClient clinical,
-            JournalAccessMatcher matcher, PlatformTransactionManager transactionManager) {
-        this(requests, users, clinical, matcher, new TransactionTemplate(transactionManager), Clock.systemUTC());
+            JournalAccessMatcher matcher, KeycloakUsers keycloakUsers,
+            PlatformTransactionManager transactionManager) {
+        this(requests, users, clinical, matcher, keycloakUsers, new TransactionTemplate(transactionManager), Clock.systemUTC());
     }
 
     JournalAccessService(JournalAccessRequestRepository requests, UserRepository users, ClinicalClient clinical,
-            JournalAccessMatcher matcher, TransactionTemplate transactions, Clock clock) {
+            JournalAccessMatcher matcher, KeycloakUsers keycloakUsers, TransactionTemplate transactions, Clock clock) {
         this.requests = requests;
         this.users = users;
         this.clinical = clinical;
         this.matcher = matcher;
+        this.keycloakUsers = keycloakUsers;
         this.transactions = transactions;
         this.clock = clock;
     }
@@ -207,10 +214,11 @@ public class JournalAccessService {
     }
 
     /**
-     * Approves a PENDING request and links the PATIENT account to the FHIR Patient, atomically.
+     * Approves a PENDING request and links the PATIENT account to the FHIR Patient, atomically. Without an answer from
+     * Keycloak nothing is approved: the patient would see "approved" but not get into the journal.
      *
      * @throws JournalAccessConflictException with a code describing why approval is not possible
-     * @throws RestClientException           if the FHIR Patient cannot be verified because Clinical failed
+     * @throws RestClientException           if Clinical can't verify the FHIR Patient or Keycloak can't save the link
      */
     public JournalAccessRequestSummary approve(UserDto principal, Long requestId) {
         User reviewer = requireAccount(principal, Role.DOCTOR);
@@ -239,6 +247,8 @@ public class JournalAccessService {
                 if (!alreadyLinkedHere && users.assignPatientIfUnlinked(account.getId(), fhirPatientId) != 1) {
                     throw conflict("LINK_CONFLICT");
                 }
+                // Last, so that nothing in MediCore can fail after Keycloak has changed.
+                linkInKeycloak(account.getId(), account.getFhirPatientId(), fhirPatientId);
             });
         } catch (DataIntegrityViolationException linkedElsewhere) {
             // users.fhir_patient_id is unique: another account was linked concurrently. Rolled back.
@@ -247,6 +257,30 @@ public class JournalAccessService {
         log.info("Journal access request approved: requestId={}, accountId={}, reviewerId={}", requestId,
                 account.getId(), reviewer.getId());
         return summary(find(requestId), users.findById(account.getId()).orElse(account));
+    }
+
+    /** Sets the link in Keycloak, and puts the old one back if this transaction is rolled back afterwards. */
+    private void linkInKeycloak(Long accountId, String oldLink, String newLink) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == STATUS_UNKNOWN) {
+                        // The database connection broke during the commit: the approval may or may not be stored.
+                        log.error("Keycloak may have another record link than MediCore: accountId={}, cause=unknown "
+                                + "commit result", accountId);
+                    }
+                    if (status != STATUS_ROLLED_BACK) return;
+                    try {
+                        keycloakUsers.setPatientLink(accountId, oldLink);
+                    } catch (RuntimeException failure) {
+                        log.error("Keycloak may have another record link than MediCore: accountId={}, cause={}",
+                                accountId, failure.getClass().getSimpleName());
+                    }
+                }
+            });
+        }
+        keycloakUsers.setPatientLink(accountId, newLink);
     }
 
     /** Rejects a PENDING request; the account link is never changed. */

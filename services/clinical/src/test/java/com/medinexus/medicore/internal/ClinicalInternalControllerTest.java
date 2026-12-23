@@ -19,6 +19,8 @@ import org.hl7.fhir.r4.model.HumanName;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Practitioner;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -41,6 +43,11 @@ import com.medinexus.medicore.security.jwt.UserClaims;
 @WebMvcTest(ClinicalInternalController.class)
 @Import({SecurityConfig.class, PatientMapper.class})
 class ClinicalInternalControllerTest {
+
+    @DynamicPropertySource
+    static void keycloakKeys(DynamicPropertyRegistry registry) {
+        registry.add("medinexus.keycloak.jwk-set-uri", TestTokens::keysUrl);
+    }
 
     private static final String PERSONNUMMER = "182003151236";
 
@@ -82,7 +89,7 @@ class ClinicalInternalControllerTest {
     void c5IsForServicesOnly() throws Exception {
         mvc.perform(get("/internal/patients/registered-ids")).andExpect(status().isUnauthorized());
         for (Role role : Role.values()) {
-            mvc.perform(get("/internal/patients/registered-ids").cookie(TestTokens.cookieFor(
+            mvc.perform(get("/internal/patients/registered-ids").header("Authorization", TestTokens.bearer(
                     new UserClaims(42L, "user@example.test", role, null, null, null, null))))
                     .andExpect(status().isForbidden()).andExpect(genericError());
         }
@@ -93,7 +100,7 @@ class ClinicalInternalControllerTest {
     void onlyServiceTokensGetIn() throws Exception {
         mvc.perform(get("/internal/patients/fhir-1")).andExpect(status().isUnauthorized()).andExpect(genericError());
         for (Role role : Role.values()) {
-            mvc.perform(get("/internal/patients/fhir-1").cookie(TestTokens.cookieFor(
+            mvc.perform(get("/internal/patients/fhir-1").header("Authorization", TestTokens.bearer(
                     new UserClaims(42L, "user@example.test", role, null, null, null, null))))
                     .andExpect(status().isForbidden()).andExpect(genericError());
         }
@@ -213,7 +220,7 @@ class ClinicalInternalControllerTest {
         mvc.perform(get("/internal/patients/fhir-1/exists")).andExpect(status().isUnauthorized())
                 .andExpect(genericError());
         for (Role role : Role.values()) {
-            mvc.perform(get("/internal/patients/fhir-1/exists").cookie(TestTokens.cookieFor(
+            mvc.perform(get("/internal/patients/fhir-1/exists").header("Authorization", TestTokens.bearer(
                     new UserClaims(7L, "user@example.test", role, null, null, "fhir-1", null))))
                     .andExpect(status().isForbidden()).andExpect(genericError());
         }

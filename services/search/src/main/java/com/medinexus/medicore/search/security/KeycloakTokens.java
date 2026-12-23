@@ -25,9 +25,8 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Alternative;
 
 /**
- * Turns a request's token into its principal: Keycloak's tokens here, MediCore's own (login cookie until MediPortal has
- * switched, service tokens until NIT-1005) with smallrye-jwt and {@link JwtVerification} as before. smallrye-jwt can
- * only be configured for one issuer; this factory is its extension point for more (NIT-985, NIT-1019).
+ * Turns a request's token into its principal: users' tokens from Keycloak here, MediCore's own service tokens (until
+ * NIT-1005) with smallrye-jwt and {@link JwtVerification}. smallrye-jwt can only be configured for one issuer; this factory is its extension point for more (NIT-985, NIT-1019).
  *
  * <p>The rules for a Keycloak token are those of {@code KeycloakClaimsConverter} in services/common: RS256 with
  * Keycloak's public keys, issuer, audience, expiry (60 s skew), {@code typ=Bearer}, an {@code email}, exactly one

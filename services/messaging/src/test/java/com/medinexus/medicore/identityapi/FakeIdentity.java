@@ -67,10 +67,10 @@ public final class FakeIdentity {
         return NEXT_ID.incrementAndGet();
     }
 
-    /** Signed in as this account with this role in the token, as Identity's login would set it. */
+    /** Signed in as this account with this role in the token, as Keycloak would put it. */
     public static RequestPostProcessor as(Long id, Role role) {
         return request -> {
-            request.setCookies(TestTokens.cookieFor(new UserClaims(id, "synthetic@example.test", role, null, null,
+            request.addHeader("Authorization", TestTokens.bearer(new UserClaims(id, "synthetic@example.test", role, null, null,
                     null, null)));
             return request;
         };

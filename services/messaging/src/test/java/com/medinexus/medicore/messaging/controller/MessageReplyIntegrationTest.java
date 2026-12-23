@@ -7,6 +7,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.http.MediaType;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -33,6 +35,7 @@ import com.medinexus.medicore.auth.entity.Role;
 import com.medinexus.medicore.identityapi.FakeIdentity;
 import com.medinexus.medicore.identityapi.IdentityClient;
 import com.medinexus.medicore.messaging.repository.MessageRepository;
+import com.medinexus.medicore.security.jwt.TestTokens;
 
 @SpringBootTest
 @Transactional
@@ -40,6 +43,11 @@ import com.medinexus.medicore.messaging.repository.MessageRepository;
 // Never against medinexus_db or any other database: only the local test database (NIT-334).
 @EnabledIfEnvironmentVariable(named = "DB_URL", matches = "jdbc:postgresql://(localhost|127\\.0\\.0\\.1):5432/medinexus_test")
 class MessageReplyIntegrationTest {
+
+    @DynamicPropertySource
+    static void keycloakKeys(DynamicPropertyRegistry registry) {
+        registry.add("medinexus.keycloak.jwk-set-uri", TestTokens::keysUrl);
+    }
     @Autowired private WebApplicationContext context;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private MessageRepository messages;

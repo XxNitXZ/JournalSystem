@@ -17,8 +17,8 @@ export const openApiDocument: OpenAPIV3.Document = {
     version: '0.3.0',
     description: 'Patient images stored in PostgreSQL: upload (NIT-309), listing and retrieval (NIT-310), annotated '
       + 'copies made by a DOCTOR (NIT-311). DOCTOR and STAFF may read the images of every patient, a PATIENT only '
-      + 'those of the patient record linked to their account (the `fhirPatientId` claim). Authentication: the '
-      + '`medicore_token` cookie set by Identity, or `Authorization: Bearer` (docs/architecture.md §9). Every '
+      + 'those of the patient record linked to their account (the `fhirPatientId` claim). Authentication: a '
+      + 'Keycloak access token as `Authorization: Bearer` (docs/architecture.md §9). Every '
       + 'answer under /api/ has `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`.',
   },
   servers: [{ url: '/' }],
@@ -32,7 +32,7 @@ export const openApiDocument: OpenAPIV3.Document = {
           + 'list). PATIENT: only the patient linked to the account. Pages are cursor based: pass `nextCursor` of '
           + 'one page as `cursor` to get the next; it is null on the last page. Images uploaded while paging do not '
           + 'shift later pages.',
-        security: [{ cookie: [] }, { bearer: [] }],
+        security: [{ bearer: [] }],
         parameters: [
           {
             name: 'patientId', in: 'query', required: true, description: 'FHIR Patient logical id',
@@ -62,7 +62,7 @@ export const openApiDocument: OpenAPIV3.Document = {
         description: 'The type is decided by the file content, not by its name or declared MIME type. The patient '
           + 'must be registered in MediCore and exist in FHIR (checked with Clinical). Nothing is stored unless every '
           + 'check passes.',
-        security: [{ cookie: [] }, { bearer: [] }],
+        security: [{ bearer: [] }],
         requestBody: {
           required: true,
           content: {
@@ -105,7 +105,7 @@ export const openApiDocument: OpenAPIV3.Document = {
           + "`Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: same-origin`, "
           + '`Content-Disposition: inline`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, '
           + '`X-Content-Type-Options: nosniff`.',
-        security: [{ cookie: [] }, { bearer: [] }],
+        security: [{ bearer: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
         responses: {
           200: {
@@ -140,7 +140,7 @@ export const openApiDocument: OpenAPIV3.Document = {
           + 'new and answers 200 with the metadata of the copy stored the first time (header '
           + '`Idempotency-Replayed: true`); the same key with other bytes is 409 IDEMPOTENCY_KEY_REUSED. Without the '
           + 'header every request stores a new copy.',
-        security: [{ cookie: [] }, { bearer: [] }],
+        security: [{ bearer: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, description: 'Id of the original image', schema: { type: 'string', format: 'uuid' } },
           {
@@ -196,7 +196,6 @@ export const openApiDocument: OpenAPIV3.Document = {
   },
   components: {
     securitySchemes: {
-      cookie: { type: 'apiKey', in: 'cookie', name: 'medicore_token' },
       bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
     },
     schemas: {

@@ -41,7 +41,7 @@ class PatientFilterSearchTest {
     WireMockServer fake;
 
     private static Response search(String jsonBody) {
-        return given().cookie(TestTokens.COOKIE, TestTokens.user("DOCTOR"))
+        return given().auth().oauth2(TestTokens.user("DOCTOR"))
                 .contentType("application/json").body(jsonBody).when().post("/api/search/patients");
     }
 
@@ -206,7 +206,7 @@ class PatientFilterSearchTest {
     void anInvalidBodyStillGets401Or403First() {
         given().contentType("application/json").body("{\"gender\":\"x\"}").when().post("/api/search/patients")
                 .then().statusCode(401);
-        given().cookie(TestTokens.COOKIE, TestTokens.user("PATIENT")).contentType("application/json")
+        given().auth().oauth2(TestTokens.user("PATIENT")).contentType("application/json")
                 .body("{\"gender\":\"x\"}").when().post("/api/search/patients").then().statusCode(403);
     }
 

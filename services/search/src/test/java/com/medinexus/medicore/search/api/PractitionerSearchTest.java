@@ -37,7 +37,7 @@ class PractitionerSearchTest {
 
     /** Every search request is sent as a signed-in doctor; authentication itself is tested in AuthenticationTest. */
     private static RequestSpecification asDoctor() {
-        return given().cookie(TestTokens.COOKIE, TestTokens.user("DOCTOR"));
+        return given().auth().oauth2(TestTokens.user("DOCTOR"));
     }
 
     @BeforeEach

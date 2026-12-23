@@ -23,7 +23,8 @@ import { PgImageRepository } from '../src/images/imageRepository.ts'
 import type { ListPosition } from '../src/images/imageRepository.ts'
 import { FakeClinical, testApp, uploadForm } from './helpers/fakes.ts'
 import { jpeg, largePng, png } from './helpers/images.ts'
-import { TEST_SECRET, TEST_SECRET_TEXT, userToken } from './helpers/tokens.ts'
+import { keycloakToken } from './helpers/keycloak.ts'
+import { TEST_SECRET, TEST_SECRET_TEXT } from './helpers/tokens.ts'
 
 const TEST_PREFIX = `nit343-${process.pid}-`
 const env = process.env
@@ -276,17 +277,17 @@ describe('PostgreSQL (medinexus_test)', { skip: guard }, () => {
       const file = largePng(9 * 1024 * 1024)
       const id = await insert(patientId, file)
       const { app } = await testApp({ images: repository(), newId: undefined })
-      const doctor = await userToken('DOCTOR')
-      const own = await userToken('PATIENT', { fhirPatientId: patientId })
-      const other = await userToken('PATIENT', { fhirPatientId: `${TEST_PREFIX}someone-else` })
-      const list = await app.inject({ url: `/api/images?patientId=${patientId}`, headers: { cookie: `medicore_token=${own}` } })
+      const doctor = await keycloakToken('DOCTOR')
+      const own = await keycloakToken('PATIENT', { fhirPatientId: patientId })
+      const other = await keycloakToken('PATIENT', { fhirPatientId: `${TEST_PREFIX}someone-else` })
+      const list = await app.inject({ url: `/api/images?patientId=${patientId}`, headers: { authorization: `Bearer ${own}` } })
       assert.equal(list.statusCode, 200)
       assert.deepEqual(list.json<{ images: { id: string }[] }>().images.map((image) => image.id), [id])
-      const bytes = await app.inject({ url: `/api/images/${id}`, headers: { cookie: `medicore_token=${doctor}` } })
+      const bytes = await app.inject({ url: `/api/images/${id}`, headers: { authorization: `Bearer ${doctor}` } })
       assert.equal(bytes.statusCode, 200)
       assert.equal(bytes.headers['content-length'], String(file.length))
       assert.equal(sha256(bytes.rawPayload), sha256(file))
-      const denied = await app.inject({ url: `/api/images/${id}`, headers: { cookie: `medicore_token=${other}` } })
+      const denied = await app.inject({ url: `/api/images/${id}`, headers: { authorization: `Bearer ${other}` } })
       assert.equal(denied.statusCode, 403)
       await app.close()
     })
@@ -376,7 +377,7 @@ describe('PostgreSQL (medinexus_test)', { skip: guard }, () => {
           newId: undefined,
         })
         const form = uploadForm(file, options.fields ? 'someone-else' : undefined)
-        const headers: Record<string, string> = { ...form.headers, cookie: `medicore_token=${await userToken(options.role ?? 'DOCTOR')}` }
+        const headers: Record<string, string> = { ...form.headers, authorization: `Bearer ${await keycloakToken(options.role ?? 'DOCTOR')}` }
         if (options.key) headers['idempotency-key'] = options.key
         const response = await app.inject({ method: 'POST', url: `/api/images/${originalId}/annotated`, payload: form.payload, headers })
         await app.close()
@@ -401,11 +402,11 @@ describe('PostgreSQL (medinexus_test)', { skip: guard }, () => {
         assert.equal(await rowsFor(patientId), 2)
         assert.equal(await fingerprint(source.id), before)
         const { app } = await testApp({ images: repository(), newId: undefined })
-        const own = await userToken('PATIENT', { fhirPatientId: patientId })
-        const bytes = await app.inject({ url: `/api/images/${body.id}`, headers: { cookie: `medicore_token=${own}` } })
+        const own = await keycloakToken('PATIENT', { fhirPatientId: patientId })
+        const bytes = await app.inject({ url: `/api/images/${body.id}`, headers: { authorization: `Bearer ${own}` } })
         assert.equal(bytes.statusCode, 200)
         assert.equal(sha256(bytes.rawPayload), sha256(file))
-        const list = await app.inject({ url: `/api/images?patientId=${patientId}&limit=1`, headers: { cookie: `medicore_token=${own}` } })
+        const list = await app.inject({ url: `/api/images?patientId=${patientId}&limit=1`, headers: { authorization: `Bearer ${own}` } })
         assert.deepEqual(list.json<{ images: { id: string }[] }>().images.map((image) => image.id), [body.id])
         await app.close()
       })
@@ -449,7 +450,7 @@ describe('PostgreSQL (medinexus_test)', { skip: guard }, () => {
       })
       const form = uploadForm(file, patientId)
       const response = await app.inject({ method: 'POST', url: '/api/images', payload: form.payload,
-        headers: { ...form.headers, cookie: `medicore_token=${await userToken(role)}` } })
+        headers: { ...form.headers, authorization: `Bearer ${await keycloakToken(role)}` } })
       await app.close()
       return response
     }

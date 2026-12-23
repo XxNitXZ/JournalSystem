@@ -23,7 +23,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.client.ResourceAccessException;
@@ -32,7 +31,6 @@ import com.medinexus.medicore.auth.dto.UserDto;
 import com.medinexus.medicore.auth.entity.Role;
 import com.medinexus.medicore.auth.entity.User;
 import com.medinexus.medicore.auth.repository.UserRepository;
-import com.medinexus.medicore.config.PasswordEncoderConfig;
 import com.medinexus.medicore.keycloak.KeycloakUserExistsException;
 import com.medinexus.medicore.keycloak.KeycloakUsers;
 
@@ -43,8 +41,7 @@ class RegistrationServiceTest {
 
     private final UserRepository repository = mock(UserRepository.class);
     private final KeycloakUsers keycloak = mock(KeycloakUsers.class);
-    private final PasswordEncoder encoder = new PasswordEncoderConfig().passwordEncoder();
-    private final RegistrationService service = new RegistrationService(repository, encoder, keycloak);
+    private final RegistrationService service = new RegistrationService(repository, keycloak);
 
     /** Like the database: gives the account an id. */
     private static User saved(org.mockito.invocation.InvocationOnMock call) {
@@ -70,35 +67,28 @@ class RegistrationServiceTest {
     }
 
     @Test
-    void rejectsDuplicateEmailBeforeHashingOrSaving() {
-        PasswordEncoder unusedEncoder = mock(PasswordEncoder.class);
+    void rejectsDuplicateEmailBeforeSaving() {
         when(repository.existsByEmail("patient@example.com")).thenReturn(true);
 
-        assertThatThrownBy(() -> new RegistrationService(repository, unusedEncoder, keycloak)
+        assertThatThrownBy(() -> new RegistrationService(repository, keycloak)
                 .register("patient@example.com", "a secure password", Role.PATIENT, "Anna", "Testsson", PERSONNUMMER))
                 .isInstanceOf(DuplicateKeyException.class);
 
         verify(repository).existsByEmail("patient@example.com");
         verifyNoMoreInteractions(repository);
-        verifyNoInteractions(unusedEncoder);
+        verifyNoInteractions(keycloak);
     }
 
+    /** NIT-1021: MediCore has nowhere to store it; it only goes to Keycloak. */
     @Test
-    void storesSaltedBcryptHashesInsteadOfPlaintext() {
+    void thePasswordGoesToKeycloakUnchanged() {
         when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
+        String longest = "é".repeat(36);
 
-        service.register("first@example.com", "a secure password", Role.PATIENT, "Anna", "Testsson", PERSONNUMMER);
-        service.register("second@example.com", "a secure password", Role.PATIENT, "Anna", "Testsson", PERSONNUMMER);
+        service.register("patient@example.com", longest, Role.PATIENT, "Anna", "Testsson", PERSONNUMMER);
 
-        ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
-        verify(repository, times(2)).saveAndFlush(saved.capture());
-        User first = saved.getAllValues().get(0);
-        User second = saved.getAllValues().get(1);
-
-        assertThat(first.getPasswordHash()).startsWith("$2").isNotEqualTo("a secure password");
-        assertThat(encoder.matches("a secure password", first.getPasswordHash())).isTrue();
-        assertThat(encoder.matches("wrong password", first.getPasswordHash())).isFalse();
-        assertThat(second.getPasswordHash()).isNotEqualTo(first.getPasswordHash());
+        verify(keycloak).create(eq(42L), eq("patient@example.com"), eq(longest), eq(Role.PATIENT), eq("Anna"),
+                eq("Testsson"), any());
     }
 
     @Test
@@ -179,18 +169,6 @@ class RegistrationServiceTest {
 
         assertThatThrownBy(() -> service.register("patient@example.com", "a secure password", Role.STAFF, "Anna", "Testsson", PERSONNUMMER))
                 .isSameAs(failure);
-    }
-
-    @Test
-    void acceptsPasswordAtBcryptByteLimit() {
-        when(repository.saveAndFlush(any(User.class))).thenAnswer(RegistrationServiceTest::saved);
-        String password = "é".repeat(36);
-
-        service.register("patient@example.com", password, Role.PATIENT, "Anna", "Testsson", PERSONNUMMER);
-
-        ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
-        verify(repository).saveAndFlush(saved.capture());
-        assertThat(encoder.matches(password, saved.getValue().getPasswordHash())).isTrue();
     }
 
     @Test

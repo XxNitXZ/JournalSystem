@@ -60,7 +60,10 @@ class IdentityApplicationIntegrationTest {
                 String.class)).containsExactly("flyway_schema_history", "journal_access_requests", "users");
         assertThat(jdbc.queryForObject(
                 "SELECT version FROM identity.flyway_schema_history WHERE success ORDER BY installed_rank DESC LIMIT 1",
-                String.class)).isEqualTo("1");
+                String.class)).isEqualTo("2");
+        // Passwords live in Keycloak only (NIT-1021).
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'identity' "
+                + "AND table_name = 'users' AND column_name = 'password_hash'", Integer.class)).isZero();
     }
 
     @Test

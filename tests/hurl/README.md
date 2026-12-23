@@ -2,7 +2,7 @@
 
 Automated HTTP tests of the MediCore REST APIs, run against the local kind cluster through the Ingress (EPIC-06).
 Each `.hurl` file is a list of requests with the expected status and assertions; values captured from one response
-(a cookie, a new id) can be used in the next request.
+(a new id, a token) can be used in the next request.
 
 | Folder | What it tests |
 |---|---|
@@ -23,8 +23,11 @@ bash tests/hurl/run-api-tests.sh search            # one folder
 
 The test users are read from `MEDICORE_{DOCTOR,STAFF,PATIENT,PATIENT2}_{EMAIL,PASSWORD}`; any that are missing are
 asked for. PATIENT2 is a second patient with their own linked journal (e.g. patient2@email.com). To avoid typing them, put them in your own uncommitted `.env.local` (loaded by direnv). They are passed to Hurl as
-secrets, so they show as `***` in the output and the report. The values are placed inside JSON strings as they are,
-so a test password must not contain `"` or `\`.
+secrets, so they show as `***` in the output and the report.
+
+The passwords are the ones in Keycloak. Before Hurl starts, `with-tokens.mjs` signs each user in on Keycloak's own login
+page and passes the access tokens to Hurl (`doctor_token` and so on), so Node.js is needed too. The tokens are valid for
+5 minutes. `identity/login.hurl` and the journal access scenario do the whole login in Hurl.
 
 The HTML report (the test evidence) is written to `tests/hurl/report/index.html`, which is not committed.
 

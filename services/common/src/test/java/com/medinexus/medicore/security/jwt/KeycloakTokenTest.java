@@ -51,15 +51,20 @@ class KeycloakTokenTest {
         assertThat(authentication.getAuthorities()).extracting(Object::toString).containsExactly("ROLE_" + role);
         assertThat(token.getClaimAsString(role == Role.PATIENT ? "fhirPatientId" : "fhirPractitionerId"))
                 .isEqualTo(role == Role.PATIENT ? "syn-patient-1" : "syn-pract-1");
-        assertThat(TestTokens.tokens().isOwnToken(token)).isFalse();
     }
 
     @Test
-    void medicoresOwnTokensStillWorkAndNeedNoKeycloak() {
-        String own = TestTokens.tokens().userToken(new UserClaims(7L, "a@example.test", Role.DOCTOR, null, null, null, null));
-        assertThat(TestTokens.tokens().isOwnToken(decoder.decode(own))).isTrue();
+    void serviceTokensNeedNoKeycloak() {
         assertThat(decoder.decode(TestTokens.tokens().serviceToken("clinical")).getSubject()).isEqualTo("clinical");
         assertThat(keycloak.keyRequests()).isZero();
+    }
+
+    /** NIT-1021: whoever has JWT_SECRET can still not sign in as a user. */
+    @ParameterizedTest
+    @EnumSource(Role.class)
+    void aUserTokenSignedByMediCoreItselfIsRefused(Role role) {
+        String old = TestTokens.oldLoginToken(new UserClaims(7L, "a@example.test", role, null, null, null, null));
+        assertThatThrownBy(() -> decoder.decode(old)).isInstanceOf(BadJwtException.class);
     }
 
     static Stream<Arguments> badClaims() {

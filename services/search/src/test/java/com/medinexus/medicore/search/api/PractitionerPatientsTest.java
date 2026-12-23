@@ -38,11 +38,11 @@ class PractitionerPatientsTest {
     WireMockServer fake;
 
     private static RequestSpecification as(String role, String practitionerId) {
-        var claims = TestTokens.userClaims(role);
-        if (practitionerId != null) {
-            claims.claim("fhirPractitionerId", practitionerId);
-        }
-        return given().cookie(TestTokens.COOKIE, TestTokens.sign(claims));
+        return given().auth().oauth2(TestTokens.user(role, claims -> {
+            if (practitionerId != null) {
+                claims.setClaim("fhirPractitionerId", practitionerId);
+            }
+        }));
     }
 
     @BeforeEach

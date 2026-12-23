@@ -4,7 +4,7 @@ import { Writable } from 'node:stream'
 import { describe, test } from 'node:test'
 import { loggerOptions } from '../src/app.ts'
 import { testApp } from './helpers/fakes.ts'
-import { userToken } from './helpers/tokens.ts'
+import { keycloakToken } from './helpers/keycloak.ts'
 
 describe('health', () => {
   test('live, ready and overall are UP when the database is ready', async () => {
@@ -75,8 +75,8 @@ describe('logging', () => {
     const stream = new Writable({ write(chunk: Buffer, _encoding, done) { lines.push(chunk.toString()); done() } })
     const options = loggerOptions('trace')
     const { app } = await testApp({ logger: { ...(options as object), stream } as typeof options })
-    const token = await userToken('DOCTOR')
-    await app.inject({ method: 'POST', url: '/api/images', headers: { cookie: `medicore_token=${token}` } })
+    const token = await keycloakToken('DOCTOR')
+    await app.inject({ method: 'POST', url: '/api/images', headers: { cookie: `session=${token}` } })
     await app.inject({ method: 'GET', url: '/health', headers: { authorization: `Bearer ${token}` } })
     await app.close()
     const log = lines.join('')

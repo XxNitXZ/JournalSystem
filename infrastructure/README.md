@@ -245,9 +245,12 @@ cannot use port 8080 at the same time.
 
 ### Authentication (JWT cookie)
 
+This is the login of the retired monolith, which this file describes. The services in `services/` use Keycloak:
+[docs/architecture.md §9](../docs/architecture.md#9-authentication-jwt).
+
 Since Lab 2 (NIT-327) MediCore keeps no HTTP session. Login sets a signed JWT in the cookie `medicore_token`
 (`HttpOnly`, `SameSite=Strict`, `Path=/`, 30 minutes). Every request is authenticated from that cookie, so restarting
-MediCore no longer signs anyone out. Design: [docs/architecture.md §9](../docs/architecture.md#9-authentication-jwt-cookie).
+MediCore no longer signs anyone out. The code is in `services/monolith`, package `oldlogin`.
 
 | Variable | Required | Meaning |
 |---|---|---|

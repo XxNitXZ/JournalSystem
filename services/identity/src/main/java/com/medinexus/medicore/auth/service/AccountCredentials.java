@@ -4,7 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-/** The e-mail and password rules shared by registration, profile changes and password changes. */
+/** The e-mail and password rules shared by registration and profile changes. */
 public final class AccountCredentials {
 
     private static final Pattern EMAIL = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
@@ -24,7 +24,7 @@ public final class AccountCredentials {
         return email.toLowerCase(Locale.ROOT);
     }
 
-    /** BCrypt supports at most 72 UTF-8 bytes. Passwords are never trimmed or truncated. */
+    /** MediPortal's registration form has the same limit. Passwords are never trimmed or truncated. */
     public static boolean isAcceptablePassword(String password) {
         return password != null && !password.isBlank() && password.getBytes(StandardCharsets.UTF_8).length <= 72;
     }

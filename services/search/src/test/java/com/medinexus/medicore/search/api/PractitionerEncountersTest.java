@@ -39,7 +39,7 @@ class PractitionerEncountersTest {
     WireMockServer fake;
 
     private static RequestSpecification asStaff() {
-        return given().cookie(TestTokens.COOKIE, TestTokens.user("STAFF"));
+        return given().auth().oauth2(TestTokens.user("STAFF"));
     }
 
     @BeforeEach
@@ -158,7 +158,7 @@ class PractitionerEncountersTest {
     void meIsTheCallersOwnPractitioner() {
         encountersAnswer(bundle());
 
-        given().cookie(TestTokens.COOKIE, TestTokens.sign(TestTokens.userClaims("DOCTOR").claim("fhirPractitionerId", "pr-own")))
+        given().auth().oauth2(TestTokens.user("DOCTOR", c -> c.setClaim("fhirPractitionerId", "pr-own")))
                 .when().get("/api/search/practitioners/me/encounters?date=2026-11-12")
                 .then().statusCode(200).body("practitionerId", is("pr-own"));
 
@@ -172,7 +172,7 @@ class PractitionerEncountersTest {
 
     @Test
     void patientsMayNotSeeADoctorsDay() {
-        given().cookie(TestTokens.COOKIE, TestTokens.user("PATIENT"))
+        given().auth().oauth2(TestTokens.user("PATIENT"))
                 .when().get("/api/search/practitioners/pr-7/encounters?date=2026-11-12").then().statusCode(403);
     }
 

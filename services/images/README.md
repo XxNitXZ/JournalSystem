@@ -9,7 +9,7 @@ repository; the others are Spring Boot. Architecture: [docs/architecture.md §17
 | Runtime | Node.js 24 LTS, TypeScript (strict), ES modules |
 | Web framework | Fastify 5 with `@fastify/multipart`, `@fastify/swagger` (+ UI) |
 | JPEG decoding | `sharp` (libvips with libjpeg-turbo/mozjpeg, prebuilt), only to check uploads; the bytes are never changed |
-| JWT | `jose`: Keycloak's tokens (RS256) and MediCore's own (HS256), rules identical to `services/common` (docs/architecture.md §9) |
+| JWT | `jose`: users' tokens from Keycloak (RS256) and service tokens (HS256), rules identical to `services/common` (docs/architecture.md §9) |
 | Database | `pg` (node-postgres), schema `images`, user `images_svc`, in the shared `medinexus_db` |
 | Logging | pino (Fastify's logger), cookie and `Authorization` redacted |
 | Tests | `node:test` and Fastify's `app.inject` (in-memory requests, like MockMvc) |
@@ -169,7 +169,7 @@ Node and are **skipped** unless it is configured:
   npm test
   ```
 
-- **`javaContract.test.ts`** (JWT compatibility): signs 45 tokens (valid, expired around the 60 s skew, forged,
+- **`javaContract.test.ts`** (service token compatibility): signs about 40 tokens (valid, expired around the 60 s skew, forged,
   wrong claims, …) and has both this service and the real Java `JwtDecoder` judge each one; they must agree. Needs a
   JDK and the compiled `services/common` (`.\mvnw.cmd -pl services/common compile`), with its classpath in
   `MEDICORE_COMMON_CLASSPATH`:
@@ -179,8 +179,8 @@ Node and are **skipped** unless it is configured:
   $env:MEDICORE_COMMON_CLASSPATH = "$PWD\services\common\target\classes;" + (Get-Content -Raw "$env:TEMP\common-cp.txt").Trim()
   ```
 
-  [`test/fixtures/java-tokens.json`](test/fixtures/java-tokens.json) holds tokens signed by the Java `JwtTokenService`
-  (test-only key, synthetic accounts); regenerate it with
+  [`test/fixtures/java-tokens.json`](test/fixtures/java-tokens.json) holds a service token signed by the Java `JwtTokenService`
+  (test-only key); regenerate it with
   `java -cp <classpath> test/java-contract/JavaTokenContract.java sign test/fixtures/java-tokens.json`.
 
 All test data is synthetic: generated PNGs, JPEGs encoded from generated patterns (sharp), hand-built minimal JPEGs, a

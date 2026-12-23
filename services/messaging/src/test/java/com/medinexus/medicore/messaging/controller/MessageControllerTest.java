@@ -23,6 +23,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -41,11 +43,17 @@ import com.medinexus.medicore.identityapi.IdentityClient.DirectoryUser;
 import com.medinexus.medicore.messaging.entity.Message;
 import com.medinexus.medicore.messaging.repository.MessageRepository;
 import com.medinexus.medicore.messaging.service.MessageService;
+import com.medinexus.medicore.security.jwt.TestTokens;
 
 /** Real controller, service and security chain; Identity and the database are mocked. */
 @WebMvcTest(MessageController.class)
 @Import({SecurityConfig.class, MessageService.class})
 class MessageControllerTest {
+
+    @DynamicPropertySource
+    static void keycloakKeys(DynamicPropertyRegistry registry) {
+        registry.add("medinexus.keycloak.jwk-set-uri", TestTokens::keysUrl);
+    }
     @Autowired private MockMvc mvc;
     @MockitoBean private IdentityClient identity;
     @MockitoBean private MessageRepository messages;

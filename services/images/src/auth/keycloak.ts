@@ -110,8 +110,7 @@ export async function verifyKeycloakToken(token: string, keys: KeySource, config
 }
 
 /**
- * Accepts Keycloak's tokens and MediCore's own (the login cookie until MediPortal has switched, service tokens until
- * NIT-1005). The unverified `iss` only chooses the check: each one uses its own key and algorithm and requires its own
+ * Accepts users' tokens from Keycloak and MediCore's own service tokens (until NIT-1005). The unverified `iss` only chooses the check: each one uses its own key and algorithm and requires its own
  * issuer, so naming another issuer never gives a weaker check.
  */
 export function tokenVerifier(jwtSecret: Uint8Array, config: KeycloakConfig,

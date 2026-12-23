@@ -15,12 +15,12 @@ import jakarta.enterprise.inject.Alternative;
 import jakarta.enterprise.inject.Produces;
 
 /**
- * How smallrye-jwt verifies MediCore's own tokens (Keycloak's: {@link KeycloakTokens}), with the same rules as the Spring
+ * How smallrye-jwt verifies MediCore's own service tokens (users' tokens: {@link KeycloakTokens}), with the same rules as the Spring
  * services' JwtSecurityConfig (docs/architecture.md §9).
  *
  * <ul>
- *   <li>token from the cookie {@code medicore_token} (browser) or an {@code Authorization: Bearer} header (services).
- *       If a request has both, the header is used, as in Spring ({@link BearerFirstMechanism});</li>
+ *   <li>every token, also Keycloak's, comes from the {@code Authorization: Bearer} header; cookies are never read
+ *       (NIT-1021);</li>
  *   <li>HS256 signed with {@code JWT_SECRET}, used as its UTF-8 bytes like Spring;</li>
  *   <li>{@code iss=medicore}, expiry with 60 s clock skew;</li>
  *   <li>the role is in the claim {@code role}, not smallrye's default {@code groups}.</li>
@@ -34,7 +34,6 @@ import jakarta.enterprise.inject.Produces;
 @ApplicationScoped
 public class JwtVerification {
 
-    static final String COOKIE = "medicore_token";
     static final String ISSUER = "medicore";
     static final int CLOCK_SKEW_SECONDS = 60;
     static final int MIN_SECRET_BYTES = 32;
@@ -49,9 +48,7 @@ public class JwtVerification {
         info.setSignatureAlgorithm(Set.of(SignatureAlgorithm.HS256));
         info.setIssuedBy(ISSUER);
         info.setExpGracePeriodSecs(CLOCK_SKEW_SECONDS);
-        info.setTokenHeader("Cookie");
-        info.setTokenCookie(COOKIE);
-        info.setAlwaysCheckAuthorization(true);
+        info.setTokenHeader("Authorization");
         info.setGroupsPath("role");
         info.setRequireNamedPrincipal(true);
         return info;

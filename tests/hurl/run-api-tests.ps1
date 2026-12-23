@@ -9,6 +9,7 @@
 #   MEDICORE_STAFF_EMAIL    MEDICORE_STAFF_PASSWORD
 #   MEDICORE_PATIENT_EMAIL  MEDICORE_PATIENT_PASSWORD
 #   MEDICORE_PATIENT2_EMAIL MEDICORE_PATIENT2_PASSWORD   (a second linked patient, for "other patient" checks)
+# The passwords are those in Keycloak; with-tokens.mjs signs each user in there and gives Hurl the access tokens.
 # Missing ones are asked for. They reach Hurl as secrets (HURL_SECRET_*), so Hurl masks them as *** in its output and
 # in the HTML report, and they never appear on the command line. The report is written to tests\hurl\report\.
 
@@ -21,6 +22,7 @@ $Folders = @('identity', 'clinical', 'messaging', 'images', 'search', 'scenarios
 if (-not (Get-Command hurl -ErrorAction SilentlyContinue)) {
     throw 'hurl is not installed (Windows: winget install hurl, or see https://hurl.dev).'
 }
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js is not installed (needed to sign in at Keycloak).' }
 
 $BaseUrl = (Get-Content $EnvFile | Where-Object { $_ -match '^base_url=' }) -replace '^base_url=', ''
 try {
@@ -76,7 +78,7 @@ New-Item -ItemType Directory -Force -Path $Generated | Out-Null
 
 if (Test-Path $Report) { Remove-Item -Recurse -Force $Report }
 Write-Host "==> Running $($Files.Count) Hurl file(s) against $BaseUrl"
-& hurl --test --variables-file $EnvFile --file-root $Here --report-html $Report @Files
+& node (Join-Path $Here 'with-tokens.mjs') hurl --test --variables-file $EnvFile --file-root $Here --report-html $Report @Files
 $status = $LASTEXITCODE
 Write-Host "==> HTML report: $(Join-Path $Report 'index.html')"
 exit $status

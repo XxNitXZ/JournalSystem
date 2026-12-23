@@ -36,7 +36,7 @@ class SignedInAccountsTest {
     }
 
     private static String userToken(long id, Role role, String fhirPatientId, String fhirPractitionerId) {
-        return TestTokens.tokens().userToken(new UserClaims(id, "user@example.test", role, "Anna", "Testsson",
+        return TestTokens.userToken(new UserClaims(id, "user@example.test", role, "Anna", "Testsson",
                 fhirPatientId, fhirPractitionerId));
     }
 

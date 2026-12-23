@@ -42,6 +42,7 @@ import com.medinexus.medicore.auth.service.AccountTokenService;
 import com.medinexus.medicore.auth.service.AuthenticationService;
 import com.medinexus.medicore.auth.service.RegistrationService;
 import com.medinexus.medicore.health.controller.HealthController;
+import com.medinexus.medicore.oldlogin.OldLoginTestTokens;
 import com.medinexus.medicore.security.jwt.TestTokens;
 
 @WebMvcTest({AuthenticationController.class, RegistrationController.class, HealthController.class})
@@ -143,7 +144,7 @@ class SecurityRouteAccessTest {
     @EnumSource(Role.class)
     void internalEndpointsRejectEveryUserToken(Role role) throws Exception {
         // /internal/** is for service tokens only (docs/architecture.md §6); a real, valid user cookie is refused.
-        var cookie = TestTokens.cookieFor(new com.medinexus.medicore.security.jwt.UserClaims(42L, "user@example.com",
+        var cookie = OldLoginTestTokens.cookieFor(new com.medinexus.medicore.oldlogin.UserClaims(42L, "user@example.com",
                 role, null, null, null, null));
         mvc.perform(get("/internal/users").cookie(cookie)).andExpect(status().isForbidden());
         mvc.perform(get("/internal/users")).andExpect(status().isUnauthorized());

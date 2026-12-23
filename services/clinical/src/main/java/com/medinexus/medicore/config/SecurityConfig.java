@@ -19,7 +19,6 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.web.SecurityFilterChain;
 
 import com.medinexus.medicore.common.exception.ApiError;
-import com.medinexus.medicore.security.jwt.CookieBearerTokenResolver;
 import com.medinexus.medicore.security.jwt.JwtPrincipalConverter;
 import com.medinexus.medicore.security.jwt.JwtSecurityConfig;
 
@@ -27,8 +26,8 @@ import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Clinical's security (NIT-332): stateless JWT cookie or Bearer token from {@code medicore-common}, exactly as in
- * Identity and Messaging (HS256, same claims, same principal).
+ * Clinical's security (NIT-332): a Bearer token on every request, checked by {@code medicore-common} exactly as in
+ * Identity and Messaging: users' from Keycloak, services' own for {@code /internal/**}. No session, no cookie.
  *
  * <ul>
  *   <li>The Lab 1 clinical routes with the same roles, copied unchanged from the monolith's {@code SecurityConfig}
@@ -49,9 +48,8 @@ import jakarta.servlet.http.HttpServletResponse;
 public class SecurityConfig {
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http, CookieBearerTokenResolver tokenResolver,
-            JwtDecoder jwtDecoder, JwtPrincipalConverter principalConverter) throws Exception {
-        // Tokens are checked by a manager that knows only JWTs (see the monolith's SecurityConfig, NIT-327).
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtDecoder jwtDecoder,
+            JwtPrincipalConverter principalConverter) throws Exception {
         JwtAuthenticationProvider jwtProvider = new JwtAuthenticationProvider(jwtDecoder);
         jwtProvider.setJwtAuthenticationConverter(principalConverter);
         ProviderManager jwtAuthentication = new ProviderManager(jwtProvider);
@@ -66,7 +64,6 @@ public class SecurityConfig {
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .oauth2ResourceServer(resourceServer -> resourceServer
-                        .bearerTokenResolver(tokenResolver)
                         .jwt(jwt -> jwt.authenticationManager(jwtAuthentication))
                         .authenticationEntryPoint((request, response, exception) -> writeError(response, 401))
                         .accessDeniedHandler((request, response, exception) -> writeError(response, 403)))

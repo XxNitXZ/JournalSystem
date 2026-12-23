@@ -4,14 +4,8 @@
 GET {{base_url}}/api/auth/profile
 HTTP 401
 
-POST {{base_url}}/api/auth/login
-{
-  "email": "{{staff_email}}",
-  "password": "{{staff_password}}"
-}
-HTTP 200
-
 GET {{base_url}}/api/auth/profile
+Authorization: Bearer {{staff_token}}
 HTTP 200
 [Asserts]
 jsonpath "$.role" == "STAFF"
@@ -20,6 +14,7 @@ jsonpath "$.givenName" isString
 jsonpath "$.familyName" isString
 
 PATCH {{base_url}}/api/auth/profile
+Authorization: Bearer {{staff_token}}
 {
   "role": "DOCTOR"
 }
@@ -29,6 +24,7 @@ jsonpath "$.code" == "FIELD_NOT_EDITABLE"
 
 # The role is unchanged.
 GET {{base_url}}/api/auth/me
+Authorization: Bearer {{staff_token}}
 HTTP 200
 [Asserts]
 jsonpath "$.role" == "STAFF"

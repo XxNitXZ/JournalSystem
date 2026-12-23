@@ -44,10 +44,11 @@ BEGIN
 END
 $$;
 
--- Identity: accounts first, because journal access requests reference them.
-INSERT INTO identity.users (id, email, password_hash, role, fhir_patient_id, fhir_practitioner_id,
+-- Identity: accounts first, because journal access requests reference them. Their passwords stay behind: people sign in
+-- at Keycloak (NIT-1021, k8s/move-accounts-to-keycloak.mjs).
+INSERT INTO identity.users (id, email, role, fhir_patient_id, fhir_practitioner_id,
         given_name, family_name, personnummer, phone_number)
-    SELECT id, email, password_hash, role, fhir_patient_id, fhir_practitioner_id,
+    SELECT id, email, role, fhir_patient_id, fhir_practitioner_id,
            given_name, family_name, personnummer, phone_number
     FROM public.users;
 

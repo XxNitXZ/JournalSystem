@@ -127,9 +127,9 @@ Use `kubectl config use-context kind-medicore` once, or add `--context kind-medi
   new pod after about 7 s, same claim, identical rows; the services reconnect by themselves). Stopping and starting the
   node container (`docker stop/start medicore-control-plane`) also keeps the data (verified); every container restarts
   once.
-- **Scaling.** The services keep no session state: the login is a JWT cookie that every replica verifies with the same
-  `JWT_SECRET`, so a request can go to any replica. Only Identity has been scaled and tested (3 replicas: a cookie
-  from any replica was accepted by all three, and Envoy spread the requests evenly).
+- **Scaling.** The services keep no session state: the login is a token that every replica verifies with
+  Keycloak's public keys, so a request can go to any replica. Only Identity has been scaled and tested (3 replicas: the same
+  token was accepted by all three, and Envoy spread the requests evenly).
 - **Resources.** Each Spring service requests 100m CPU / 384 Mi and may use up to 768 Mi (heap 75 % of it); Search
   (Quarkus) 50m / 128 Mi, up to 384 Mi (about 125 Mi at rest; the heap may grow to 75 % of the limit under load); Images
   (Node.js) 50m / 128 Mi, limit 384 Mi; Keycloak 100m / 768 Mi, up to 1280 Mi (about 740 Mi at rest); MediPortal 32–64 Mi; PostgreSQL 256–512 Mi. No CPU limits (they slow the JVM's
@@ -148,17 +148,17 @@ is the template.
 
 ## 10. Verification tests (`k8s/tests/`)
 
-Five Node.js scripts (Node 18 or newer, no `npm install`) check the running cluster from outside, through
+Five Node.js scripts (Node 20 or newer, no `npm install`) check the running cluster from outside, through
 http://localhost. They are the checks used for NIT-363 and NIT-367 and work the same on Windows, macOS and Linux
 (verified on Windows only). Run them from the repository root after `deploy`:
 
 | Script | What it checks | Writes |
 |---|---|---|
-| `verify-platform.mjs` | Ingress routes (Contour/Envoy) and that `/internal` and `/actuator` are not exposed; MediPortal; registration (account and Keycloak user, only as PATIENT), the old login, JWT cookie, expired/tampered/service tokens, role checks; journal access request (Identity ↔ Clinical); Clinical reading from the FHIR server; Search (route, 401/403/400, a patient search over the registry and a practitioner search via FHIR, the old Clinical search gone); messaging. | 4 new synthetic accounts, one journal access request and one message thread per run; deleted at the end, also after a failure or Ctrl+C. `--keep` keeps them as the fixture of the other scripts and MediPortal's browser tests (and deletes the previous fixture); `--cleanup [--dry-run]` deletes the synthetic data of all earlier runs |
-| `verify-data.mjs` | Logs in again with the accounts of the last `verify-platform --keep` run and finds the message thread and the journal access request. Run it after deleting pods, restarting the node or scaling. | nothing |
-| `verify-images.mjs` | The Images service (NIT-868, NIT-310): login at Identity, uploads of PNGs and of baseline and progressive JPEGs (DOCTOR, STAFF) through Envoy and directly on the Service; listing (pages of 2) and download of every image byte for byte through Envoy with the security headers; read access for DOCTOR, STAFF and a PATIENT token linked to the run's patient, 403 for PATIENT tokens linked elsewhere or not at all, 400/404 for bad ids, cursors and limits; a check that the deployed MediPortal contains the gallery; for a FHIR test patient that is not registered and is registered only for the run (FHIR is only read; existing registrations are never used or deleted), 401/403 for missing, expired, forged, wrong-issuer and service tokens and for PATIENT, 400/404/413 for bad input (including JPEGs with damaged compressed data) with nothing stored, health and OpenAPI, no token in the logs, and the SHA-256 and length of every stored image in PostgreSQL. `--recreate-pods` also deletes the Images pod and `postgres-0` and checks the bytes again. Details in §11. | synthetic images and one temporary registry entry of its own; both deleted at the end, also after a failure or Ctrl+C (`--keep` keeps them) |
+| `verify-platform.mjs` | Ingress routes (Contour/Envoy) and that `/internal` and `/actuator` are not exposed; MediPortal; registration (account and Keycloak user, only as PATIENT), login on Keycloak's page, the old login gone (endpoint, cookie, token), tampered and service tokens, role checks; journal access request (Identity ↔ Clinical); Clinical reading from the FHIR server; Search (route, 401/403/400, a patient search over the registry and a practitioner search via FHIR, the old Clinical search gone); messaging. | 4 new synthetic accounts, one journal access request and one message thread per run; deleted at the end, also after a failure or Ctrl+C. `--keep` keeps them as the fixture of the other scripts and MediPortal's browser tests (and deletes the previous fixture); `--cleanup [--dry-run]` deletes the synthetic data of all earlier runs |
+| `verify-data.mjs` | Logs in again with the accounts of the last `verify-platform --keep` run at Keycloak and finds the message thread and the journal access request. Run it after deleting pods, restarting the node or scaling. | nothing |
+| `verify-images.mjs` | The Images service (NIT-868, NIT-310): login at Keycloak, uploads of PNGs and of baseline and progressive JPEGs (DOCTOR, STAFF) through Envoy and directly on the Service; listing (pages of 2) and download of every image byte for byte through Envoy with the security headers; read access for DOCTOR, STAFF and a PATIENT linked to the run's patient (in Keycloak, for the run only), 403 for PATIENT tokens linked elsewhere or not at all, 400/404 for bad ids, cursors and limits; a check that the deployed MediPortal contains the gallery; for a FHIR test patient that is not registered and is registered only for the run (FHIR is only read; existing registrations are never used or deleted), 401/403 for missing, old-login, forged and service tokens and for PATIENT, 400/404/413 for bad input (including JPEGs with damaged compressed data) with nothing stored, health and OpenAPI, no token in the logs, and the SHA-256 and length of every stored image in PostgreSQL. `--recreate-pods` also deletes the Images pod and `postgres-0` and checks the bytes again. Details in §11. | synthetic images and one temporary registry entry of its own; both deleted at the end, also after a failure or Ctrl+C (`--keep` keeps them) |
 | `verify-search.mjs` | Search (EPIC-05) and Search together with Images: for a FHIR test patient that is not registered (one with an Encounter with a Practitioner and a Condition; FHIR is only read), that none of the four Search endpoints returns it before it is registered (Clinical C5) and all of them do afterwards, for DOCTOR and STAFF (name, condition, both, the narrowing filters, a practitioner's patients, a practitioner's encounters on a day); 400 for invalid input, 401 without login, 403 for PATIENT; `/internal/**` (C5, C6) and `/q/*` not reachable through the Ingress; then the DOCTOR uploads an image for the patient Search returned (Images asks Clinical C6), annotates it, and the original (unchanged bytes) and the copy are listed and downloadable, STAFF cannot annotate and an unlinked PATIENT cannot list. | one temporary registry entry and synthetic images of its own; deleted at the end, also after a failure or Ctrl+C |
-| `verify-replicas.mjs` | Opens a `kubectl port-forward` to every Identity pod, logs in on each replica and checks that every other replica accepts the cookie; then 30 requests through Envoy. `--scale 3` scales Identity up first and back to its previous count afterwards. | nothing |
+| `verify-replicas.mjs` | Opens a `kubectl port-forward` to every Identity pod, signs in at Keycloak and checks that every replica accepts the token; then 30 requests through Envoy. `--scale 3` scales Identity up first and back to its previous count afterwards. | nothing |
 
 ```bash
 node k8s/tests/verify-platform.mjs --keep          # first: creates and keeps the synthetic accounts   (~10 s)
@@ -315,11 +315,11 @@ bash tests/hurl/run-api-tests.sh scenarios       # one or more folders
 
 | Folder | What it checks |
 |---|---|
-| `identity/`, `clinical/`, `messaging/`, `images/`, `search/` (US-06.01) | Each service's main endpoints: happy paths with key JSON fields, 401 without a cookie, 403 for the wrong role, 400 for invalid input; bad image type (400) and size (413), empty search query (400), unknown FHIR id (404). |
+| `identity/`, `clinical/`, `messaging/`, `images/`, `search/` (US-06.01) | Each service's main endpoints: happy paths with key JSON fields, 401 without a token, 403 for the wrong role, 400 for invalid input; bad image type (400) and size (413), empty search query (400), unknown FHIR id (404). |
 | `scenarios/` (US-06.02) | Multi-step stories across services: import a patient → encounter + diagnosis in the journal; upload → annotate → the patient views, another patient gets 403; request journal access → a doctor approves (staff 403) → journal → message and reply; a doctor's patients and day. |
 
 - **Accounts.** The demo users (doctor, staff, patient, patient2) come from `MEDICORE_*` environment variables or are
-  asked for; the journal-access scenario registers a throwaway patient per run. Passwords are Hurl secrets, shown as
+  asked for, with their Keycloak passwords. The runner signs them in on Keycloak's login page and gives Hurl the tokens; the journal-access scenario registers a throwaway patient per run. Passwords are Hurl secrets, shown as
   `***`.
 - **Writes.** Unlike §10, this suite leaves data behind: records, messages and images on the demo patient (marked
   "Hurl test"), and per run new synthetic Patients on the KTH HAPI server, their MediCore registry entries and one
@@ -334,8 +334,8 @@ bash tests/hurl/run-api-tests.sh scenarios       # one or more folders
 ## 13. Keycloak (US-03.01, US-03.02)
 
 Keycloak 26.8.4 is the login server: it keeps users and passwords, shows the login page and signs the tokens. MediPortal
-logs in through it, and Identity creates its users at registration (architecture.md §9). Accounts from before that have
-no Keycloak user until NIT-1021.
+logs in through it, and Identity creates its users at registration (architecture.md §9). Accounts from before that need
+a Keycloak user first (below).
 
 | | Address |
 |---|---|
@@ -383,6 +383,22 @@ To change an existing realm, do both:
 **Changing Identity's secret.** Both sides must have the same value. Change `KEYCLOAK_IDENTITY_SECRET` in the file and run
 `deploy`, then set the same value in the admin console: realm `medicore` → Clients → `identity` → Credentials. If they
 differ, registration answers 502 and Identity logs `Keycloak refused the client "identity"`.
+
+**Giving older accounts a login** (NIT-1021). Accounts from before Keycloak, and rows copied with `load-test-data`, keep their
+data but can't sign in. This script creates their Keycloak users, with the same account id, name, role and FHIR links. It
+asks once for a new password, the same for every address given; accounts that have a Keycloak user already keep their
+password and only get a missing FHIR link, e.g. for a journal approved before NIT-1020:
+
+```bash
+node k8s/move-accounts-to-keycloak.mjs first@example.com second@example.com
+```
+
+An account without a first and last name is refused, because Keycloak requires them.
+
+**Linking a doctor or staff member to a FHIR Practitioner by hand** needs both places too: `fhir_practitioner_id` in
+`identity.users` and the attribute `fhirPractitionerId` on the Keycloak user (Users → the person → Attributes). Approving a
+patient's journal access sets `fhirPatientId` in both by itself (NIT-1020). Identity's operator command
+(`FhirIdentityProvisioning`) only changes MediCore's side.
 
 **Making a doctor or staff account** (the registration form only makes patients):
 

@@ -42,11 +42,10 @@ import com.medinexus.medicore.auth.service.AuthenticationService;
 import com.medinexus.medicore.auth.service.RegistrationService;
 import com.medinexus.medicore.config.CorsConfig;
 import com.medinexus.medicore.config.SecurityConfig;
-import com.medinexus.medicore.security.jwt.JwtProperties;
-import com.medinexus.medicore.security.jwt.JwtSecurityConfig;
-import com.medinexus.medicore.security.jwt.JwtTokenService;
+import com.medinexus.medicore.oldlogin.OldLoginTokens;
+import com.medinexus.medicore.oldlogin.OldLoginTestTokens;
 import com.medinexus.medicore.security.jwt.TestTokens;
-import com.medinexus.medicore.security.jwt.UserClaims;
+import com.medinexus.medicore.oldlogin.UserClaims;
 
 import tools.jackson.databind.ObjectMapper;
 
@@ -169,18 +168,16 @@ class JwtCookieAuthenticationIntegrationTest {
         UserClaims patient = new UserClaims(42L, "user@example.com", Role.PATIENT, null, null, null, null);
 
         // Signed with another key: a forgery.
-        JwtProperties otherKey = new JwtProperties("a-different-secret-that-is-also-long-enough-0123", Duration.ofMinutes(30),
-                Duration.ofSeconds(60), "medicore_token", "medicore", false);
-        String forged = new JwtTokenService(new JwtSecurityConfig().jwtEncoder(otherKey), otherKey,
+        String forged = new OldLoginTokens("a-different-secret-that-is-also-long-enough-0123", false,
                 java.time.Clock.systemUTC()).userToken(patient);
         assertThat(meWithToken(forged).statusCode()).isEqualTo(401);
 
         // Expired an hour ago (beyond the 60-second clock skew).
-        String expired = TestTokens.tokens(Instant.now().minusSeconds(3600)).userToken(patient);
+        String expired = OldLoginTestTokens.tokens(Instant.now().minusSeconds(3600)).userToken(patient);
         assertThat(meWithToken(expired).statusCode()).isEqualTo(401);
 
         // A valid token whose payload was edited to claim the DOCTOR role: the signature no longer matches.
-        String valid = TestTokens.tokens().userToken(patient);
+        String valid = OldLoginTestTokens.tokens().userToken(patient);
         String[] parts = valid.split("\\.");
         String payload = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8)
                 .replace("\"PATIENT\"", "\"DOCTOR\"");

@@ -1,4 +1,4 @@
-package com.medinexus.medicore.security.jwt;
+package com.medinexus.medicore.oldlogin;
 
 import java.util.List;
 

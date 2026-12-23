@@ -6,7 +6,7 @@ Kubernetes (kind). Patient data comes from an external FHIR server (KTH's HAPI F
 | Component | Technology | Owns | Cluster port (local dev port) | Details |
 |---|---|---|---|---|
 | MediPortal | React, TypeScript, Vite (nginx in the cluster) | – | 80 → 8080 (5173) | [MediPortal/README.md](MediPortal/README.md) |
-| Identity | Spring Boot | accounts, login (JWT cookie), journal access requests | 8080 (8091) | [docs/architecture.md](docs/architecture.md) |
+| Identity | Spring Boot | accounts and their Keycloak users, journal access requests | 8080 (8091) | [docs/architecture.md](docs/architecture.md) |
 | Clinical | Spring Boot | the patient registry, FHIR reads | 8080 (8092) | [docs/architecture.md](docs/architecture.md) |
 | Messaging | Spring Boot | messages between patients and staff | 8080 (8093) | [docs/architecture.md](docs/architecture.md) |
 | Images | Node.js, Fastify | patient images and annotated copies (EPIC-04) | 3000 (3000) | [services/images/README.md](services/images/README.md) |

@@ -30,6 +30,16 @@ export function keycloakClaims(role: string, overrides: Claims = {}): Claims {
   }
 }
 
+/** A user's access token, valid for 5 minutes unless `overrides` says otherwise. */
 export const keycloakToken = (role: string, overrides: Claims = {}, key: TestKey = KEY) =>
   new SignJWT(keycloakClaims(role, overrides)).setProtectedHeader({ alg: 'RS256', typ: 'JWT', kid: key.publicJwk.kid! })
     .sign(key.privateKey)
+
+/** A token that ended `secondsAgo`. */
+export function expiredToken(role: string, secondsAgo = 3600): Promise<string> {
+  const exp = Math.floor(Date.now() / 1000) - secondsAgo
+  return keycloakToken(role, { iat: exp - 300, exp })
+}
+
+/** The right claims and key id, signed with somebody else's key. */
+export const forgedToken = async (role: string) => keycloakToken(role, {}, await newKey(KEY.publicJwk.kid!))

@@ -1,4 +1,4 @@
-# Identity: accounts (and their Keycloak users), the old login (until NIT-1021), journal access (US-02.01).
+# Identity: accounts and their Keycloak users, journal access (US-02.01).
 #
 # The Deployment keeps one pod running from the template below and replaces it if it dies. The Service gives that pod
 # the stable in-cluster address http://identity:8080, used by the Ingress, Clinical and Messaging.

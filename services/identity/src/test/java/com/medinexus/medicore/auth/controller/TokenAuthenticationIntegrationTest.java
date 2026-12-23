@@ -2,22 +2,17 @@ package com.medinexus.medicore.auth.controller;
 
 import static com.medinexus.medicore.auth.TestAccounts.account;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.net.CookieManager;
-import java.net.CookiePolicy;
-import java.net.HttpCookie;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Date;
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.AfterAll;
@@ -40,37 +35,33 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import com.medinexus.medicore.auth.dto.UserDto;
 import com.medinexus.medicore.auth.entity.Role;
 import com.medinexus.medicore.auth.repository.UserRepository;
-import com.medinexus.medicore.auth.service.AccountTokenService;
-import com.medinexus.medicore.auth.service.AuthenticationService;
+import com.medinexus.medicore.auth.service.ProfileService;
 import com.medinexus.medicore.auth.service.RegistrationService;
 import com.medinexus.medicore.config.CorsConfig;
 import com.medinexus.medicore.config.SecurityConfig;
+import com.medinexus.medicore.keycloak.KeycloakUsers;
 import com.medinexus.medicore.security.jwt.FakeKeycloak;
-import com.medinexus.medicore.security.jwt.JwtProperties;
-import com.medinexus.medicore.security.jwt.JwtSecurityConfig;
-import com.medinexus.medicore.security.jwt.JwtTokenService;
 import com.medinexus.medicore.security.jwt.TestTokens;
 import com.medinexus.medicore.security.jwt.UserClaims;
 
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * The JWT cookie over real HTTP with a real cookie jar, as a browser uses it (NIT-327). Replaces the Lab 1 session
- * integration tests. Only the account store and password check are mocked.
+ * Token checks over real HTTP. A user is signed in by a Bearer token from Keycloak and by nothing else: no cookie and no
+ * token that MediCore signed itself (NIT-1021). Only the account store is mocked.
  */
-@SpringBootTest(classes = JwtCookieAuthenticationIntegrationTest.TestApplication.class,
+@SpringBootTest(classes = TokenAuthenticationIntegrationTest.TestApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class JwtCookieAuthenticationIntegrationTest {
+class TokenAuthenticationIntegrationTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @Import({SecurityConfig.class, CorsConfig.class, AuthenticationController.class, RegistrationController.class,
-            AccountTokenService.class})
+            ProfileService.class})
     static class TestApplication {
     }
 
     private static final String PASSWORD = "a secure password";
-    private static final String LOGIN = "{\"email\":\"user@example.com\",\"password\":\"a secure password\"}";
 
     private static final FakeKeycloak KEYCLOAK = new FakeKeycloak();
 
@@ -88,13 +79,13 @@ class JwtCookieAuthenticationIntegrationTest {
     private int port;
 
     @MockitoBean
-    private AuthenticationService authenticationService;
-
-    @MockitoBean
     private RegistrationService registrationService;
 
     @MockitoBean
     private UserRepository users;
+
+    @MockitoBean
+    private KeycloakUsers keycloakUsers;
 
     private final ObjectMapper json = new ObjectMapper();
 
@@ -102,23 +93,17 @@ class JwtCookieAuthenticationIntegrationTest {
     void storedAccount() {
         when(users.findById(42L)).thenReturn(Optional.of(account(42L, "user@example.com", Role.PATIENT, "Anna",
                 "Testsson")));
-        when(authenticationService.authenticate("user@example.com", PASSWORD))
-                .thenReturn(new UserDto(42L, "user@example.com", Role.PATIENT, "Anna", "Testsson"));
     }
 
     private HttpRequest.Builder request(String path) {
         return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path));
     }
 
-    private static HttpClient browser(CookieManager cookies) {
-        return HttpClient.newBuilder().cookieHandler(cookies).build();
-    }
-
     private HttpResponse<String> send(HttpClient client, HttpRequest request) throws Exception {
         return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
-    /** POST the way MediPortal does since NIT-338: JSON with the session cookie only, no CSRF token. */
+    /** POST the way MediPortal does since NIT-338: JSON, no CSRF token. */
     private HttpResponse<String> mediPortalPost(HttpClient client, String path, String body) throws Exception {
         return send(client, request(path)
                 .header("Content-Type", "application/json")
@@ -132,42 +117,12 @@ class JwtCookieAuthenticationIntegrationTest {
 
     private HttpResponse<String> meWithToken(String token) throws Exception {
         try (HttpClient fresh = HttpClient.newHttpClient()) {
-            return send(fresh, request("/api/auth/me").header("Cookie", "medicore_token=" + token).GET().build());
+            return send(fresh, request("/api/auth/me").header("Authorization", "Bearer " + token).GET().build());
         }
     }
 
-    private static String token(CookieManager cookies) {
-        return cookies.getCookieStore().getCookies().stream().filter(c -> c.getName().equals("medicore_token"))
-                .map(HttpCookie::getValue).findFirst().orElse(null);
-    }
-
     @Test
-    void loginSetsTheCookieTheBrowserSendsBackAndLogoutRemovesIt() throws Exception {
-        CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
-        try (HttpClient client = browser(cookies)) {
-            assertThat(me(client).statusCode()).isEqualTo(401);
-
-            HttpResponse<String> login = mediPortalPost(client, "/api/auth/login", LOGIN);
-            assertThat(login.statusCode()).isEqualTo(200);
-            String setCookie = login.headers().firstValue("set-cookie").orElseThrow();
-            assertThat(setCookie).startsWith("medicore_token=")
-                    .contains("HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=1800")
-                    .doesNotContain("JSESSIONID");
-            assertThat(login.headers().allValues("set-cookie")).noneMatch(value -> value.startsWith("JSESSIONID"));
-
-            HttpResponse<String> me = me(client);
-            assertThat(me.statusCode()).isEqualTo(200);
-            assertThat(json.readTree(me.body()).get("email").asString()).isEqualTo("user@example.com");
-
-            assertThat(mediPortalPost(client, "/api/auth/logout", null).statusCode()).isEqualTo(204);
-            assertThat(token(cookies)).as("the browser dropped the cookie").isNull();
-            assertThat(me(client).statusCode()).isEqualTo(401);
-        }
-    }
-
-    /** NIT-981: a Keycloak user is signed in with the Bearer token only; a cookie would be a second, separate login. */
-    @Test
-    void aKeycloakTokenWorksButNeverGetsACookie() throws Exception {
+    void aKeycloakTokenOfAnExistingAccountSignsIn() throws Exception {
         try (HttpClient client = HttpClient.newHttpClient()) {
             HttpResponse<String> me = send(client, request("/api/auth/me")
                     .header("Authorization", "Bearer " + KEYCLOAK.token("PATIENT", 42)).GET().build());
@@ -186,46 +141,34 @@ class JwtCookieAuthenticationIntegrationTest {
     }
 
     @Test
-    void theOwnCookieIsStillRenewed() throws Exception {
-        CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
-        try (HttpClient client = browser(cookies)) {
-            mediPortalPost(client, "/api/auth/login", LOGIN);
-            assertThat(me(client).headers().firstValue("set-cookie")).hasValueSatisfying(
-                    value -> assertThat(value).startsWith("medicore_token=ey"));
-        }
-    }
-
-    @Test
-    void aCopiedTokenStaysValidUntilItExpiresEvenAfterLogout() throws Exception {
-        // Documented trade-off of stateless tokens (docs/architecture.md §9): logout removes the cookie from this
-        // browser, but nothing on the server remembers it. A token copied before logout keeps working for at most
-        // the 30-minute lifetime. The Lab 1 session version of this test asserted the opposite.
-        CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
-        try (HttpClient client = browser(cookies)) {
-            mediPortalPost(client, "/api/auth/login", LOGIN);
-            String copied = token(cookies);
-            mediPortalPost(client, "/api/auth/logout", null);
-            assertThat(meWithToken(copied).statusCode()).isEqualTo(200);
+    void theOldLoginNoLongerWorks() throws Exception {
+        UserClaims patient = new UserClaims(42L, "user@example.com", Role.PATIENT, null, null, null, null);
+        assertThat(meWithToken(TestTokens.oldLoginToken(patient)).statusCode()).isEqualTo(401);
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            for (String token : List.of(TestTokens.oldLoginToken(patient), KEYCLOAK.token("PATIENT", 42))) {
+                assertThat(send(client, request("/api/auth/me").header("Cookie", "medicore_token=" + token).GET()
+                        .build()).statusCode()).as("a cookie is not read").isEqualTo(401);
+            }
+            assertThat(mediPortalPost(client, "/api/auth/login",
+                    "{\"email\":\"user@example.com\",\"password\":\"a secure password\"}").statusCode()).isEqualTo(401);
         }
     }
 
     @Test
     void forgedExpiredAndTamperedTokensAreRejected() throws Exception {
-        UserClaims patient = new UserClaims(42L, "user@example.com", Role.PATIENT, null, null, null, null);
-
-        // Signed with another key: a forgery.
-        JwtProperties otherKey = new JwtProperties("a-different-secret-that-is-also-long-enough-0123", Duration.ofMinutes(30),
-                Duration.ofSeconds(60), "medicore_token", "medicore", false);
-        String forged = new JwtTokenService(new JwtSecurityConfig().jwtEncoder(otherKey), otherKey,
-                java.time.Clock.systemUTC()).userToken(patient);
+        // Signed with another key that uses the real key's id: a forgery.
+        String forged = FakeKeycloak.sign(FakeKeycloak.newKey(KEYCLOAK.key().getKeyID()),
+                FakeKeycloak.claims("PATIENT", 42, claims -> { }));
         assertThat(meWithToken(forged).statusCode()).isEqualTo(401);
 
         // Expired an hour ago (beyond the 60-second clock skew).
-        String expired = TestTokens.tokens(Instant.now().minusSeconds(3600)).userToken(patient);
+        String expired = KEYCLOAK.token("PATIENT", 42, claims -> claims
+                .issueTime(Date.from(Instant.now().minusSeconds(3900)))
+                .expirationTime(Date.from(Instant.now().minusSeconds(3600))));
         assertThat(meWithToken(expired).statusCode()).isEqualTo(401);
 
         // A valid token whose payload was edited to claim the DOCTOR role: the signature no longer matches.
-        String valid = TestTokens.tokens().userToken(patient);
+        String valid = KEYCLOAK.token("PATIENT", 42);
         String[] parts = valid.split("\\.");
         String payload = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8)
                 .replace("\"PATIENT\"", "\"DOCTOR\"");
@@ -250,7 +193,7 @@ class JwtCookieAuthenticationIntegrationTest {
     void registeringDoesNotSignIn() throws Exception {
         when(registrationService.register("user@example.com", PASSWORD, Role.PATIENT, "Anna", "Testsson",
                 "182003151236", null)).thenReturn(new UserDto(42L, "user@example.com", Role.PATIENT, "Anna", "Testsson"));
-        try (HttpClient client = browser(new CookieManager(null, CookiePolicy.ACCEPT_ALL))) {
+        try (HttpClient client = HttpClient.newHttpClient()) {
             assertThat(mediPortalPost(client, "/api/auth/register", registration(Role.PATIENT)).statusCode())
                     .isEqualTo(201);
             assertThat(me(client).statusCode()).isEqualTo(401);
@@ -261,12 +204,11 @@ class JwtCookieAuthenticationIntegrationTest {
     void aDuplicateRegistrationWithCorrectCredentialsDoesNotSignIn() throws Exception {
         when(registrationService.register("user@example.com", PASSWORD, Role.PATIENT, "Anna", "Testsson",
                 "182003151236", null)).thenThrow(new DuplicateKeyException("Email is already registered"));
-        try (HttpClient client = browser(new CookieManager(null, CookiePolicy.ACCEPT_ALL))) {
+        try (HttpClient client = HttpClient.newHttpClient()) {
             assertThat(mediPortalPost(client, "/api/auth/register", registration(Role.PATIENT)).statusCode())
                     .isEqualTo(409);
             assertThat(me(client).statusCode()).isEqualTo(401);
         }
-        verify(authenticationService, never()).authenticate(any(), any());
     }
 
     @ParameterizedTest

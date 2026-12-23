@@ -25,10 +25,10 @@ MediCore error format. The OpenAPI document is at `/q/openapi`; health at `/q/he
 ## Security
 
 - Login: the same two kinds of token as the Spring services ([architecture.md §9](../../docs/architecture.md)), 60 s clock
-  skew. With both a Bearer header and a cookie, the header is used (`security/BearerFirstMechanism.java`).
-  - Keycloak's: RS256, issuer, audience, `account_id` and role (`security/KeycloakTokens.java`; settings
+  skew, always as `Authorization: Bearer`; cookies are never read.
+  - Users, from Keycloak: RS256, issuer, audience, `account_id` and role (`security/KeycloakTokens.java`; settings
     `KEYCLOAK_ISSUER`, `KEYCLOAK_JWKS_URL`).
-  - MediCore's own: HS256, `iss=medicore`, cookie `medicore_token` or Bearer, the role in the claim `role`
+  - Services, MediCore's own: HS256, `iss=medicore`, `typ=service`, `role=SERVICE`
     (`security/JwtVerification.java`, `security/MediCoreClaimsCheck.java`).
 - `JWT_SECRET` is required and must be at least 32 bytes, or the service does not start (`security/JwtSecretCheck.java`).
 - To call Clinical (C5) it signs a fresh 60-second service token (`sub=search`, `role=SERVICE`) per call
@@ -65,8 +65,8 @@ MediPortal's Vite proxy forwards `/api/search` to `http://localhost:8094` (`MEDI
 ```
 
 The tests (`src/test/java`) need nothing outside Maven: FHIR and Clinical are faked with WireMock over real HTTP
-(`support/FakeFhirServer.java`), and tokens are signed with a test-only key (`support/TestTokens.java`).
-`AuthenticationTest` covers cookies, Bearer headers, expired, forged and wrong-issuer tokens and the roles;
+(`support/FakeFhirServer.java`), and tokens are signed with test-only keys (`support/TestTokens.java`).
+`AuthenticationTest` covers the header, ignored cookies, service tokens, expired, forged and wrong-issuer tokens and the roles;
 `PatientSearchTest` and `PatientFilterSearchTest` the patient search, its filters and the C5 limit to registered
 patients; `PractitionerSearchTest`, `PractitionerPatientsTest` and `PractitionerEncountersTest` the practitioner
 endpoints; `StockholmDayTest` the day boundaries; `HealthTest` the probes.

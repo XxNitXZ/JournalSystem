@@ -1,6 +1,6 @@
 // NIT-367: authentication across several Identity replicas. Opens a `kubectl port-forward` to every Ready Identity pod
-// (random local ports), logs in directly on each replica and checks that every other replica accepts that cookie, then
-// sends 30 requests through Envoy with one cookie. Needs the accounts kept by verify-platform.mjs --keep.
+// (random local ports), signs in at Keycloak and checks that every replica accepts the same token, then sends 30 requests
+// through Envoy. Needs the accounts kept by verify-platform.mjs --keep.
 //
 //   node k8s/tests/verify-replicas.mjs              Identity must already run with 2 or more replicas
 //   node k8s/tests/verify-replicas.mjs --scale 3    scales Identity to 3 first and back to its old count afterwards
@@ -51,25 +51,20 @@ try {
   for (const pod of pods) forwards.push(await portForward(pod))
   forwards.forEach((f, i) => console.log(`replica ${i + 1}: ${f.pod} on 127.0.0.1:${f.port}`))
 
-  const who = [accounts.patient, accounts.doctor, accounts.staff]
-  for (const [i, f] of forwards.entries()) {
-    const account = who[i % who.length]
-    const session = client(localBase(`http://127.0.0.1:${f.port}`))
-    const r = await session.call('POST', '/api/auth/login', { email: account.email, password })
-    check(`login directly on replica ${i + 1} as ${account.role}`, r.status === 200 && session.token, `status=${r.status}`)
-    for (const [j, other] of forwards.entries()) {
-      const reuse = client(localBase(`http://127.0.0.1:${other.port}`))
-      reuse.token = session.token
-      const me = await reuse.call('GET', '/api/auth/me')
-      check(`  cookie from replica ${i + 1} accepted by replica ${j + 1}`, me.status === 200 && me.json?.email === account.email)
+  const viaEnvoy = client(localBase('http://localhost'))
+  for (const account of [accounts.patient, accounts.staff, accounts.doctor]) {
+    check(`${account.role} logs in at Keycloak`, await viaEnvoy.login(account.email, password))
+    for (const [i, f] of forwards.entries()) {
+      const direct = client(localBase(`http://127.0.0.1:${f.port}`))
+      direct.token = viaEnvoy.token
+      const me = await direct.call('GET', '/api/auth/me')
+      check(`  the token is accepted by replica ${i + 1}`, me.status === 200 && me.json?.email === account.email, `status=${me.status}`)
     }
   }
 
-  const viaEnvoy = client(localBase('http://localhost'))
-  await viaEnvoy.call('POST', '/api/auth/login', { email: accounts.doctor.email, password })
   let ok = 0
   for (let n = 0; n < 30; n++) if ((await viaEnvoy.call('GET', '/api/auth/me')).status === 200) ok++
-  check('30 x /api/auth/me through Envoy with one cookie -> all 200', ok === 30, `${ok}/30`)
+  check('30 x /api/auth/me through Envoy with one token -> all 200', ok === 30, `${ok}/30`)
   console.log('Which replica answered: kubectl -n projectcontour logs ds/envoy -c envoy --since=2m | grep "GET /api/auth/me"'
     + ' (the last field is the pod IP)')
 } catch (error) {

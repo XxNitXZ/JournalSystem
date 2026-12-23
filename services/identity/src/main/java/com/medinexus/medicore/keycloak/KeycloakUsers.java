@@ -1,6 +1,7 @@
 package com.medinexus.medicore.keycloak;
 
 import java.net.http.HttpClient;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -25,7 +26,7 @@ import com.medinexus.medicore.auth.entity.Role;
 import com.medinexus.medicore.common.http.ServiceClients;
 
 /**
- * Creates and updates the Keycloak users that belong to MediCore accounts (NIT-1002), through Keycloak's admin API.
+ * Creates and updates the Keycloak users that belong to MediCore accounts (NIT-1002, NIT-1020), through Keycloak's admin API.
  * Keycloak owns the login and the password; Identity owns the account. The user attribute {@code account_id} connects
  * the two.
  *
@@ -43,6 +44,7 @@ public class KeycloakUsers {
     private static final String REALM = "medicore";
     private static final String CLIENT_ID = "identity";
     private static final String ACCOUNT_ID = "account_id";
+    private static final String FHIR_PATIENT_ID = "fhirPatientId";
 
     /** The parts of Keycloak's user that Identity reads. */
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -117,7 +119,7 @@ public class KeycloakUsers {
 
     /**
      * Changes the e-mail address, which is also what the user signs in with. An account without a Keycloak user
-     * (created before Keycloak, until NIT-1021) is left alone.
+     * (from before Keycloak and not moved, see k8s/move-accounts-to-keycloak.mjs) is left alone.
      *
      * @throws KeycloakUserExistsException if the address belongs to another user
      * @throws IllegalArgumentException    if Keycloak doesn't accept the address
@@ -133,6 +135,32 @@ public class KeycloakUsers {
         translated(() -> admin.put().uri("/users/{id}", userId).contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("email", email)).retrieve().toBodilessEntity());
         log.info("Keycloak e-mail changed: accountId={}", accountId);
+    }
+
+    /**
+     * Sets the FHIR Patient that the account may read, or removes it (null). Keycloak puts it in the user's next token
+     * as {@code fhirPatientId}, and Clinical and Images give access by that claim (NIT-1020). An account without a
+     * Keycloak user can't sign in; it gets the link when its user is made (k8s/move-accounts-to-keycloak.mjs).
+     */
+    public void setPatientLink(long accountId, String fhirPatientId) {
+        RestClient admin = admin();
+        List<KeycloakUser> users = findByAccount(admin, accountId);
+        if (users.isEmpty()) {
+            log.info("No Keycloak user to link: accountId={}", accountId);
+            return;
+        }
+        String userId = single(users).id();
+        Map<String, List<String>> attributes = new HashMap<>(single(users).attributes());
+        if (fhirPatientId == null) attributes.remove(FHIR_PATIENT_ID);
+        else attributes.put(FHIR_PATIENT_ID, List.of(fhirPatientId));
+        // Keycloak replaces what is sent as a whole, attributes included, so change the user as Keycloak returns it.
+        Map<String, Object> user = Objects.requireNonNull(admin.get().uri("/users/{id}", userId).retrieve()
+                .body(new ParameterizedTypeReference<Map<String, Object>>() { }));
+        user.put("attributes", attributes);
+        admin.put().uri("/users/{id}", userId).contentType(MediaType.APPLICATION_JSON).body(user).retrieve()
+                .toBodilessEntity();
+        log.info("Keycloak user {}: accountId={}", fhirPatientId == null ? "unlinked" : "linked to its record",
+                accountId);
     }
 
     /** Removes the user of an account that was not saved after all; does nothing if there is none. */

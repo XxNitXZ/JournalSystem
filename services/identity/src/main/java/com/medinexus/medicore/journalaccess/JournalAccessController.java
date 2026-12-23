@@ -16,40 +16,32 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 import com.medinexus.medicore.common.exception.ApiError;
 import com.medinexus.medicore.auth.dto.UserDto;
-import com.medinexus.medicore.auth.service.AccountTokenService;
 import com.medinexus.medicore.journalaccess.dto.JournalAccessRequestDetail;
 import com.medinexus.medicore.journalaccess.dto.JournalAccessRequestSummary;
 import com.medinexus.medicore.journalaccess.dto.JournalAccessStatusDto;
-
-import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * Journal access requests. DOCTOR: list, pending count, details, approve, reject and reopen
  * ({@code /api/journal-access-requests/**}). PATIENT: own status ({@code GET /api/journal-access/me}) and
  * the explicit request for access ({@code POST /api/journal-access/me/request}). Roles are
- * enforced by {@code SecurityConfig} and again by {@link JournalAccessService}; state-changing requests need a CSRF
- * token. Errors are 403, 404, 409 with a {@code code}, 400 for a malformed ID and 502/503 for FHIR failures.
+ * enforced by {@code SecurityConfig} and again by {@link JournalAccessService}; errors are 403, 404, 409 with a {@code code}, 400 for a malformed ID and 502/503 for FHIR failures.
  */
 @RestController
 public class JournalAccessController {
 
     private final JournalAccessService service;
-    private final AccountTokenService accountTokens;
 
-    public JournalAccessController(JournalAccessService service, AccountTokenService accountTokens) {
+    public JournalAccessController(JournalAccessService service) {
         this.service = service;
-        this.accountTokens = accountTokens;
     }
 
     /**
-     * The PATIENT's access status. Also renews the token cookie: once a doctor has approved, the new token carries the
-     * patient's {@code fhirPatientId}, so their own record opens without signing in again.
+     * The PATIENT's access status. Once it is APPROVED, the patient's next token from Keycloak carries their
+     * {@code fhirPatientId}, so their own record opens without signing in again (NIT-1020).
      */
     @GetMapping("/api/journal-access/me")
-    public JournalAccessStatusDto myStatus(@AuthenticationPrincipal UserDto principal, HttpServletResponse response) {
-        JournalAccessStatusDto status = service.statusFor(principal);
-        accountTokens.renew(principal.id(), response);
-        return status;
+    public JournalAccessStatusDto myStatus(@AuthenticationPrincipal UserDto principal) {
+        return service.statusFor(principal);
     }
 
     /**

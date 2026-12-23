@@ -16,6 +16,8 @@ import java.util.stream.LongStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -28,8 +30,6 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import com.medinexus.medicore.auth.entity.Role;
 import com.medinexus.medicore.auth.entity.User;
 import com.medinexus.medicore.auth.repository.UserRepository;
-import com.medinexus.medicore.auth.service.AccountTokenService;
-import com.medinexus.medicore.auth.service.AuthenticationService;
 import com.medinexus.medicore.config.SecurityConfig;
 import com.medinexus.medicore.security.jwt.TestTokens;
 import com.medinexus.medicore.security.jwt.UserClaims;
@@ -41,17 +41,16 @@ import com.medinexus.medicore.security.jwt.UserClaims;
 @WebMvcTest(IdentityInternalController.class)
 @Import(SecurityConfig.class)
 class IdentityInternalControllerTest {
+    @DynamicPropertySource
+    static void keycloakKeys(DynamicPropertyRegistry registry) {
+        registry.add("medinexus.keycloak.jwk-set-uri", TestTokens::keysUrl);
+    }
 
     @Autowired
     private MockMvc mvc;
 
     @MockitoBean
     private UserRepository users;
-    @MockitoBean
-    private AuthenticationService authenticationService;
-    @MockitoBean
-    private AccountTokenService accountTokens;
-
     private static MockHttpServletRequestBuilder asService(MockHttpServletRequestBuilder request) {
         return request.header("Authorization", "Bearer " + TestTokens.tokens().serviceToken("messaging"));
     }
@@ -64,7 +63,6 @@ class IdentityInternalControllerTest {
         user.setGivenName(given);
         user.setFamilyName(family);
         user.setEmail("PRIVATE@example.test");
-        user.setPasswordHash("PRIVATE-HASH");
         user.setPersonnummer("PRIVATE-PERSONNUMMER");
         user.setPhoneNumber("PRIVATE-PHONE");
         user.setFhirPractitionerId("PRIVATE-FHIR-ID");
@@ -76,7 +74,7 @@ class IdentityInternalControllerTest {
         mvc.perform(get("/internal/users").param("ids", "1")).andExpect(status().isUnauthorized())
                 .andExpect(genericError());
         for (Role role : Role.values()) {
-            mvc.perform(get("/internal/users").param("roles", "DOCTOR").cookie(TestTokens.cookieFor(
+            mvc.perform(get("/internal/users").param("roles", "DOCTOR").header("Authorization", TestTokens.bearer(
                     new UserClaims(42L, "user@example.test", role, null, null, null, null))))
                     .andExpect(status().isForbidden()).andExpect(genericError());
         }
@@ -175,7 +173,7 @@ class IdentityInternalControllerTest {
         for (String path : List.of("/internal/users/clinician-practitioner-ids",
                 "/internal/users/by-fhir-patient/syn-patient-1/contact")) {
             mvc.perform(get(path)).andExpect(status().isUnauthorized());
-            mvc.perform(get(path).cookie(TestTokens.cookieFor(
+            mvc.perform(get(path).header("Authorization", TestTokens.bearer(
                     new UserClaims(42L, "user@example.test", Role.DOCTOR, null, null, null, null))))
                     .andExpect(status().isForbidden());
         }

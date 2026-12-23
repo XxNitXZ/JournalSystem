@@ -1,20 +1,19 @@
-// JWT compatibility with the Java services (NIT-341, NIT-343). verifyToken must accept and reject exactly what
+// Service token compatibility with the Java services (NIT-341, NIT-343). verifyToken must accept and reject exactly what
 // services/common's JwtDecoder (Spring Security's default validators with issuer + MediCoreClaimsValidator) does.
 //
 // fixtures/java-tokens.json was signed by the real JwtTokenService (test/java-contract/JavaTokenContract.java), so
-// the first tests prove that tokens Identity issues are read correctly here.
+// the first tests prove that the Java services' tokens are read correctly here.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { decodeProtectedHeader, decodeJwt } from 'jose'
 import { InvalidTokenError, signServiceToken, verifyToken } from '../src/auth/tokens.ts'
-import { OTHER_SECRET, TEST_SECRET, sign, serviceClaims, userClaims, without } from './helpers/tokens.ts'
+import { oldLoginToken, OTHER_SECRET, TEST_SECRET, sign, serviceClaims, without } from './helpers/tokens.ts'
 
 interface JavaTokens {
   issuedAt: string
-  ttlSeconds: number
   serviceTtlSeconds: number
-  tokens: Record<'doctor' | 'staff' | 'patient' | 'service', string>
+  tokens: Record<'service', string>
 }
 const java = JSON.parse(readFileSync(new URL('./fixtures/java-tokens.json', import.meta.url), 'utf8')) as JavaTokens
 const issuedAt = new Date(java.issuedAt)
@@ -23,33 +22,19 @@ const after = (seconds: number) => new Date(issuedAt.getTime() + seconds * 1000)
 const rejects = (token: string | Promise<string>, now?: Date) =>
   assert.rejects(async () => verifyToken(await token, TEST_SECRET, now), InvalidTokenError)
 
-describe('tokens signed by the Java JwtTokenService', () => {
-  test('user tokens give the account id, role, email and FHIR links', async () => {
-    const doctor = await verifyToken(java.tokens.doctor, TEST_SECRET, after(60))
-    assert.deepEqual(doctor, {
-      kind: 'user', accountId: '101', email: 'doctor@example.test', role: 'DOCTOR',
-      fhirPatientId: null, fhirPractitionerId: 'synthetic-practitioner-1',
-    })
-    const staff = await verifyToken(java.tokens.staff, TEST_SECRET, after(60))
-    assert.equal(staff.kind === 'user' && staff.role, 'STAFF')
-    const patient = await verifyToken(java.tokens.patient, TEST_SECRET, after(60))
-    assert.deepEqual(patient.kind === 'user' && [patient.role, patient.fhirPatientId], ['PATIENT', 'synthetic-patient-1'])
-  })
-
+describe('a token signed by the Java JwtTokenService', () => {
   test('a service token gives the service name', async () => {
     assert.deepEqual(await verifyToken(java.tokens.service, TEST_SECRET, after(1)), { kind: 'service', name: 'clinical' })
   })
 
   test('expiry has the same 60 s clock skew as Spring (JwtTimestampValidator)', async () => {
-    const lastValid = java.ttlSeconds + 60
-    assert.equal((await verifyToken(java.tokens.doctor, TEST_SECRET, after(lastValid))).kind, 'user')
-    await rejects(java.tokens.doctor, new Date(after(lastValid).getTime() + 1))
-    assert.equal((await verifyToken(java.tokens.service, TEST_SECRET, after(java.serviceTtlSeconds + 60))).kind, 'service')
-    await rejects(java.tokens.service, after(java.serviceTtlSeconds + 61))
+    const lastValid = after(java.serviceTtlSeconds + 60)
+    assert.equal((await verifyToken(java.tokens.service, TEST_SECRET, lastValid)).kind, 'service')
+    await rejects(java.tokens.service, new Date(lastValid.getTime() + 1))
   })
 
-  test('the same tokens fail with another key', async () => {
-    await assert.rejects(verifyToken(java.tokens.doctor, OTHER_SECRET, after(60)), InvalidTokenError)
+  test('the same token fails with another key', async () => {
+    await assert.rejects(verifyToken(java.tokens.service, OTHER_SECRET, after(1)), InvalidTokenError)
   })
 })
 
@@ -74,23 +59,23 @@ describe('signServiceToken matches JwtTokenService.serviceToken', () => {
 
 describe('rejected like the Java decoder', () => {
   test('forged: signed with another key, or the signature altered', async () => {
-    await rejects(sign(userClaims('DOCTOR'), { key: OTHER_SECRET }))
-    const token = await sign(userClaims('DOCTOR'))
+    await rejects(sign(serviceClaims('images'), { key: OTHER_SECRET }))
+    const token = await sign(serviceClaims('images'))
     const tampered = token.slice(0, -2) + (token.endsWith('AA') ? 'BB' : 'AA')
     await rejects(tampered)
   })
 
-  test('payload changed after signing (role raised)', async () => {
-    const [header, , signature] = (await sign(userClaims('PATIENT'))).split('.')
-    const payload = Buffer.from(JSON.stringify(userClaims('DOCTOR'))).toString('base64url')
+  test('payload changed after signing (another service)', async () => {
+    const [header, , signature] = (await sign(serviceClaims('search'))).split('.')
+    const payload = Buffer.from(JSON.stringify(serviceClaims('images'))).toString('base64url')
     await rejects(`${header}.${payload}.${signature}`)
   })
 
   test('another algorithm: none, HS384, HS512', async () => {
-    const claims = Buffer.from(JSON.stringify(userClaims('DOCTOR'))).toString('base64url')
+    const claims = Buffer.from(JSON.stringify(serviceClaims('images'))).toString('base64url')
     const none = Buffer.from('{"alg":"none"}').toString('base64url')
     await rejects(`${none}.${claims}.`)
-    for (const alg of ['HS384', 'HS512']) await rejects(sign(userClaims('DOCTOR'), { header: { alg } }))
+    for (const alg of ['HS384', 'HS512']) await rejects(sign(serviceClaims('images'), { header: { alg } }))
   })
 
   test('malformed: not a JWT, empty, two parts, garbage', async () => {
@@ -100,58 +85,45 @@ describe('rejected like the Java decoder', () => {
   test('expired, and not before (nbf) in the future', async () => {
     const now = new Date('2026-05-01T00:00:00Z')
     const t = now.getTime() / 1000
-    await rejects(sign(userClaims('DOCTOR', { iat: t - 1800, exp: t - 61 })), now)
-    assert.equal((await verifyToken(await sign(userClaims('DOCTOR', { iat: t - 1800, exp: t - 60 })), TEST_SECRET, now)).kind, 'user')
-    await rejects(sign(userClaims('DOCTOR', { nbf: t + 61 })), now)
-    assert.equal((await verifyToken(await sign(userClaims('DOCTOR', { nbf: t + 60 })), TEST_SECRET, now)).kind, 'user')
+    await rejects(sign(serviceClaims('images', { iat: t - 1800, exp: t - 61 })), now)
+    assert.equal((await verifyToken(await sign(serviceClaims('images', { iat: t - 1800, exp: t - 60 })), TEST_SECRET, now)).kind, 'service')
+    await rejects(sign(serviceClaims('images', { nbf: t + 61 })), now)
+    assert.equal((await verifyToken(await sign(serviceClaims('images', { nbf: t + 60 })), TEST_SECRET, now)).kind, 'service')
   })
 
   test("expiry not after the issue time (Spring's Jwt refuses it)", async () => {
     const t = Math.floor(Date.now() / 1000)
-    await rejects(sign(userClaims('DOCTOR', { iat: t, exp: t - 1 })))
-    await rejects(sign(userClaims('DOCTOR', { iat: t + 10, exp: t + 10 })))
-    await rejects(sign(userClaims('DOCTOR', { iat: 'now' })))
-    assert.equal((await verifyToken(await sign(without(userClaims('DOCTOR'), 'iat')), TEST_SECRET)).kind, 'user')
+    await rejects(sign(serviceClaims('images', { iat: t, exp: t - 1 })))
+    await rejects(sign(serviceClaims('images', { iat: t + 10, exp: t + 10 })))
+    await rejects(sign(serviceClaims('images', { iat: 'now' })))
+    assert.equal((await verifyToken(await sign(without(serviceClaims('images'), 'iat')), TEST_SECRET)).kind, 'service')
   })
 
   test('wrong or missing issuer', async () => {
-    await rejects(sign(userClaims('DOCTOR', { iss: 'someone-else' })))
-    await rejects(sign(userClaims('DOCTOR', { iss: 'MediCore' })))
-    await rejects(sign(without(userClaims('DOCTOR'), 'iss')))
+    await rejects(sign(serviceClaims('images', { iss: 'someone-else' })))
+    await rejects(sign(serviceClaims('images', { iss: 'MediCore' })))
+    await rejects(sign(without(serviceClaims('images'), 'iss')))
   })
 
   test('a typ header other than JWT', async () => {
-    await rejects(sign(userClaims('DOCTOR'), { header: { typ: 'at+jwt' } }))
+    await rejects(sign(serviceClaims('images'), { header: { typ: 'at+jwt' } }))
     for (const typ of ['JWT', 'jwt']) {
-      assert.equal((await verifyToken(await sign(userClaims('DOCTOR'), { header: { typ } }), TEST_SECRET)).kind, 'user')
+      assert.equal((await verifyToken(await sign(serviceClaims('images'), { header: { typ } }), TEST_SECRET)).kind, 'service')
     }
   })
 
-  test('required claims missing: sub, role, exp, typ, email', async () => {
-    for (const name of ['sub', 'role', 'exp', 'typ', 'email']) await rejects(sign(without(userClaims('DOCTOR'), name)))
-  })
-
-  test('user claims of the wrong shape', async () => {
-    const bad = [
-      { sub: '0' }, { sub: '-5' }, { sub: 'abc' }, { sub: '9223372036854775808' }, { sub: '1.5' }, { sub: 12 },
-      { role: 'ADMIN' }, { role: 'SERVICE' }, { role: 'doctor' }, { typ: 'admin' }, { exp: 'tomorrow' },
-    ]
-    for (const overrides of bad) await rejects(sign(userClaims('DOCTOR', overrides)))
-  })
-
-  test('account ids as Long.parseLong reads them', async () => {
-    const id = async (sub: string) => {
-      const principal = await verifyToken(await sign(userClaims('DOCTOR', { sub })), TEST_SECRET)
-      return principal.kind === 'user' ? principal.accountId : null
-    }
-    assert.equal(await id('9223372036854775807'), '9223372036854775807')
-    assert.equal(await id('+42'), '42')
-    assert.equal(await id('007'), '7')
+  test('required claims missing: sub, role, exp, typ', async () => {
+    for (const name of ['sub', 'role', 'exp', 'typ']) await rejects(sign(without(serviceClaims('images'), name)))
   })
 
   test('service claims of the wrong shape', async () => {
-    for (const overrides of [{ role: 'DOCTOR' }, { sub: 'Images' }, { sub: '1abc' }, { sub: 'a'.repeat(33) }]) {
+    for (const overrides of [{ role: 'DOCTOR' }, { sub: 'Images' }, { sub: '1abc' }, { sub: 'a'.repeat(33) }, { sub: 12 },
+      { typ: 'admin' }, { exp: 'tomorrow' }]) {
       await rejects(sign(serviceClaims('images', overrides)))
     }
+  })
+
+  test('user tokens of the old login (NIT-1021)', async () => {
+    for (const role of ['PATIENT', 'DOCTOR', 'STAFF']) await rejects(oldLoginToken(role))
   })
 })

@@ -18,7 +18,7 @@
 //   data refers to a synthetic account. Data that is not strictly synthetic is never touched (see common.mjs).
 // - The external KTH HAPI FHIR server is only READ (organizations, practitioners and a lookup of a patient ID that
 //   does not exist). Nothing is created on it.
-// - Reads JWT_SECRET from k8s/secrets.env to sign an expired and a service token, and KEYCLOAK_IDENTITY_SECRET for the
+// - Reads JWT_SECRET from k8s/secrets.env to sign a service token and a token of the old login, and KEYCLOAK_IDENTITY_SECRET for the
 //   Keycloak users; never prints them or any token.
 // Exit code 0 if every check passed (or the cleanup succeeded), 1 if a check failed, 2 if the test could not start,
 // 130 if interrupted.
@@ -129,7 +129,7 @@ async function runChecks() {
     check(`${path} is NOT routed to a service (SPA HTML instead)`, r.type.includes('text/html') && !r.type.includes('json'), `status=${r.status}`)
   }
 
-  heading('2. Registration (account and Keycloak user), old login, JWT cookie')
+  heading('2. Registration (account and Keycloak user), login at Keycloak')
   for (const [who, a] of Object.entries(acc)) {
     const body = { email: a.email, password, givenName: a.given, familyName: a.family, personnummer: a.pnr }
     r = await anon.call('POST', '/api/auth/register', body)
@@ -140,44 +140,43 @@ async function runChecks() {
     check(`${who} has a Keycloak user with the same account id and only the role PATIENT`,
       user?.accountId === String(a.id) && user.roles.join() === 'PATIENT')
     if (a.role !== 'PATIENT') await makeClinician(a, a.role)
-    r = await c[who].call('POST', '/api/auth/login', { email: a.email, password })
-    check(`${a.role} logs in -> 200 + cookie`, r.status === 200 && c[who].token && r.json?.role === a.role)
+    const signedIn = await c[who].login(a.email, password)
+    r = await c[who].call('GET', '/api/auth/me')
+    check(`${a.role} logs in on Keycloak's page; /api/auth/me -> this account`, signedIn && r.status === 200
+      && r.json?.email === a.email && r.json?.role === a.role, `status=${r.status}`)
   }
   for (const role of ['DOCTOR', 'STAFF']) {
     r = await anon.call('POST', '/api/auth/register', { email: `k8s-${tag}-${role === 'DOCTOR' ? 'doc' : 'staff'}@example.test`, password, role,
       givenName: 'Synt', familyName: 'Refused', personnummer: pnr(1976) })
     check(`nobody can register as ${role} -> 400`, r.status === 400, `status=${r.status}`)
   }
+  check('wrong password -> Keycloak refuses the login', !await client(BASE).login(acc.patient.email, 'wrong password'))
   r = await anon.call('POST', '/api/auth/login', { email: acc.staff.email, password })
-  check('cookie: HttpOnly, SameSite=Strict, Path=/, not Secure (http in kind)', /HttpOnly/i.test(r.setCookie) && /SameSite=Strict/i.test(r.setCookie)
-    && /Path=\//.test(r.setCookie) && !/;\s*Secure/i.test(r.setCookie))
-  anon.token = null
-  r = await anon.call('POST', '/api/auth/login', { email: acc.patient.email, password: 'wrong password' })
-  check('wrong password -> 401', r.status === 401)
+  check('the old login endpoint is gone -> 401, no cookie', r.status === 401 && !r.setCookie, `status=${r.status}`)
+  r = await anon.call('GET', '/api/auth/me', undefined, { Cookie: `medicore_token=${c.staff.token}` })
+  check('a token in the old login\'s cookie is ignored -> 401', r.status === 401, `status=${r.status}`)
   r = await anon.call('POST', '/api/auth/register', { email: acc.patient.email, password, role: 'PATIENT', givenName: 'X', familyName: 'Y', personnummer: pnr(1975) })
   check('duplicate e-mail -> 409', r.status === 409)
-  anon.token = null
-  r = await c.patient.call('GET', '/api/auth/me')
-  check('/api/auth/me with cookie -> the PATIENT', r.status === 200 && r.json?.email === acc.patient.email && r.json?.role === 'PATIENT')
   const decode = (part) => JSON.parse(Buffer.from(part, 'base64url').toString())
   const [jwtHeader, jwtPayload] = (c.doctor.token ?? '..').split('.')
   let claimsOk = false
-  try { const p = decode(jwtPayload); claimsOk = decode(jwtHeader).alg === 'HS256' && p.iss === 'medicore' && p.typ === 'user' && p.role === 'DOCTOR' } catch { /* no token */ }
-  check('JWT is HS256, iss=medicore, typ=user, role=DOCTOR', claimsOk)
+  try { const p = decode(jwtPayload); claimsOk = decode(jwtHeader).alg === 'RS256' && p.iss.endsWith('/auth/realms/medicore')
+    && p.account_id === String(acc.doctor.id) && p.realm_access.roles.includes('DOCTOR') } catch { /* no token */ }
+  check('the token comes from Keycloak: RS256, realm medicore, the account id, role DOCTOR', claimsOk)
 
   heading('3. Authorization (JWT validated in Identity, Clinical, Messaging and Search; Images: verify-images.mjs)')
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
   const sign = (claims) => { const h = b64({ alg: 'HS256', typ: 'JWT' }), p = b64(claims)
     return `${h}.${p}.${createHmac('sha256', Buffer.from(JWT_SECRET, 'utf8')).update(`${h}.${p}`).digest('base64url')}` }
   const now = Math.floor(Date.now() / 1000)
-  const expired = client(BASE)
-  expired.token = sign({ iss: 'medicore', sub: String(acc.doctor.id), typ: 'user', role: 'DOCTOR', email: acc.doctor.email, iat: now - 7200, exp: now - 3600 })
+  const oldLogin = client(BASE)
+  oldLogin.token = sign({ iss: 'medicore', sub: String(acc.doctor.id), typ: 'user', role: 'DOCTOR', email: acc.doctor.email, iat: now, exp: now + 1800 })
   const tampered = client(BASE)
   tampered.token = (c.doctor.token ?? 'x.y.zzz').slice(0, -3) + ((c.doctor.token ?? '').endsWith('AAA') ? 'BBB' : 'AAA')
   const service = client(BASE)
   service.token = sign({ iss: 'medicore', sub: 'identity', typ: 'service', role: 'SERVICE', iat: now, exp: now + 60 })
   for (const path of ['/api/auth/me', '/api/practitioners', '/api/messages/inbox', '/api/search/practitioners?name=an']) {
-    check(`expired token on ${path} -> 401`, (await expired.call('GET', path)).status === 401)
+    check(`token of the old login, correctly signed, on ${path} -> 401`, (await oldLogin.call('GET', path)).status === 401)
     check(`tampered token on ${path} -> 401`, (await tampered.call('GET', path)).status === 401)
   }
   check('service token is not a user session -> 403', (await service.call('GET', '/api/patients/me')).status === 403)
@@ -239,9 +238,9 @@ async function runChecks() {
   check('DOCTOR cannot start a new message -> 403', r.status === 403)
 
   heading('7. Logout')
-  r = await c.patient2.call('POST', '/api/auth/logout')
-  check('logout clears the cookie', [200, 204].includes(r.status) && !c.patient2.token)
-  check('after logout /api/auth/me -> 401', (await c.patient2.call('GET', '/api/auth/me')).status === 401)
+  await c.patient2.logout()
+  check('after logout Keycloak gives no new token', !await c.patient2.renew())
+  check('without a token /api/auth/me -> 401', (await c.patient2.call('GET', '/api/auth/me')).status === 401)
 }
 
 let crashed = false
@@ -270,9 +269,9 @@ if (KEEP && !crashed && !interrupted && failures() === 0) {
   const ok = await cleanupRun(crashed || failures() ? 'after a failure' : 'end of run')
   report(`synthetic data of run ${tag} deleted (accounts, journal access request, messages)`, ok)
   if (ok && !crashed) {
-    let status = 0
-    try { status = (await anon.call('POST', '/api/auth/login', { email: acc.patient.email, password })).status } catch { /* no answer */ }
-    report('a deleted synthetic account can no longer log in -> 401', status === 401, `status=${status}`)
+    let refused = false
+    try { refused = !await client(BASE).login(acc.patient.email, password) } catch { /* no answer */ }
+    report('a deleted synthetic account can no longer log in', refused)
   }
 }
 if (interrupted) process.exit(130)

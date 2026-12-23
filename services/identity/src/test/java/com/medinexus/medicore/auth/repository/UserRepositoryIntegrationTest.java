@@ -32,8 +32,7 @@ class UserRepositoryIntegrationTest {
         for (Role role : Role.values()) {
             User user = new User();
             user.setEmail(java.util.UUID.randomUUID() + "@example.test");
-            user.setPasswordHash("synthetic-hash");
-            user.setRole(role);
+                user.setRole(role);
             Long id = userRepository.saveAndFlush(user).getId();
             if (role == Role.PATIENT) patientId = id;
             else professionalIds.add(id);
@@ -49,7 +48,6 @@ class UserRepositoryIntegrationTest {
     void shouldSaveAndFindUserByEmail() {
         User user = new User();
         user.setEmail("repository-test@example.com");
-        user.setPasswordHash("test-hash");
         user.setRole(Role.PATIENT);
 
         userRepository.save(user);
@@ -66,7 +64,6 @@ class UserRepositoryIntegrationTest {
     void shouldCheckIfEmailExists() {
         User user = new User();
         user.setEmail("exists-test@example.com");
-        user.setPasswordHash("test-hash");
         user.setRole(Role.PATIENT);
 
         userRepository.save(user);
@@ -79,14 +76,12 @@ class UserRepositoryIntegrationTest {
     void shouldRejectDuplicateEmail() {
         User firstUser = new User();
         firstUser.setEmail("duplicate@example.com");
-        firstUser.setPasswordHash("test-hash-1");
         firstUser.setRole(Role.PATIENT);
 
         userRepository.saveAndFlush(firstUser);
 
         User secondUser = new User();
         secondUser.setEmail("duplicate@example.com");
-        secondUser.setPasswordHash("test-hash-2");
         secondUser.setRole(Role.DOCTOR);
 
         assertThrows(

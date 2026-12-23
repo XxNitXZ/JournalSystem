@@ -2,37 +2,26 @@ package com.medinexus.medicore.config;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
-import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationProvider;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 
-import com.medinexus.medicore.auth.dto.UserDto;
-import com.medinexus.medicore.auth.service.AuthenticationService;
 import com.medinexus.medicore.common.exception.ApiError;
-import com.medinexus.medicore.security.jwt.CookieBearerTokenResolver;
 import com.medinexus.medicore.security.jwt.JwtPrincipalConverter;
 import com.medinexus.medicore.security.jwt.JwtSecurityConfig;
-import com.medinexus.medicore.security.jwt.JwtTokenService;
 
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
@@ -42,10 +31,10 @@ import jakarta.servlet.http.HttpServletResponse;
  * /api/auth, /api/journal-access, /api/journal-access-requests, /api/health), plus /internal/** for service tokens.
  * Every other path is denied.
  *
- * <p>Stateless security (NIT-327): no HTTP session. Every request is authenticated by the signed JWT in the
- * {@code medicore_token} cookie (or an {@code Authorization: Bearer} header for service calls), which Spring
- * Security's OAuth2 resource server verifies. CSRF tokens are not used: the cookie is {@code SameSite=Strict}, so the
- * browser never sends it on a request started by another site.
+ * <p>Stateless: no HTTP session and no cookie. Every request carries its token as {@code Authorization: Bearer}, which
+ * Spring Security's OAuth2 resource server verifies: users' from Keycloak, services' own for {@code /internal/**}. CSRF
+ * tokens are not needed, because a browser never adds that header by itself. Users sign in and out at Keycloak, so there
+ * is no login here (NIT-1021).
  */
 @Configuration
 @EnableWebSecurity
@@ -56,29 +45,12 @@ public class SecurityConfig {
     private static final String[] USER_ROLES = {"PATIENT", "DOCTOR", "STAFF"};
 
     @Bean
-    public AuthenticationManager authenticationManager(AuthenticationService service) {
-        return authentication -> {
-            try {
-                UserDto user = service.authenticate(authentication.getName(), (String) authentication.getCredentials());
-
-                return UsernamePasswordAuthenticationToken.authenticated(user, null,
-                        List.of(new SimpleGrantedAuthority("ROLE_" + user.role().name())));
-
-            } catch (IllegalArgumentException exception) {
-                throw new BadCredentialsException("Invalid email or password");
-            }
-        };
-    }
-
-    @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http, CookieBearerTokenResolver tokenResolver,
-            JwtDecoder jwtDecoder, JwtPrincipalConverter principalConverter, JwtTokenService tokens) throws Exception {
-        // Tokens are checked by a manager that knows only JWTs. Without it, Spring would fall back to the password
-        // AuthenticationManager above for a rejected token and try it as an e-mail and password.
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtDecoder jwtDecoder,
+            JwtPrincipalConverter principalConverter) throws Exception {
         JwtAuthenticationProvider jwtProvider = new JwtAuthenticationProvider(jwtDecoder);
         jwtProvider.setJwtAuthenticationConverter(principalConverter);
         ProviderManager jwtAuthentication = new ProviderManager(jwtProvider);
-        // Keep the verified token as the credentials: AccountTokenService.renew must see who issued it (NIT-981).
+        // Keep the verified token as the credentials: ProfileController reads the login time (auth_time) from it.
         jwtAuthentication.setEraseCredentialsAfterAuthentication(false);
         return http
                 .cors(Customizer.withDefaults())
@@ -88,14 +60,12 @@ public class SecurityConfig {
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .oauth2ResourceServer(resourceServer -> resourceServer
-                        .bearerTokenResolver(tokenResolver)
                         .jwt(jwt -> jwt.authenticationManager(jwtAuthentication))
                         .authenticationEntryPoint((request, response, exception) -> writeError(response, 401))
                         .accessDeniedHandler((request, response, exception) -> writeError(response, 403)))
                 .authorizeHttpRequests(authorize -> authorize
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/register", "/api/auth/logout")
-                                .permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/register").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/health",
                                 "/v3/api-docs/**", "/v3/api-docs.yaml", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         // Kubernetes probes call /actuator/health/liveness and /readiness without a token (NIT-361).
@@ -119,14 +89,6 @@ public class SecurityConfig {
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint((request, response, exception) -> writeError(response, 401))
                         .accessDeniedHandler((request, response, exception) -> writeError(response, 403)))
-                // Logout overwrites the token cookie with an expired one. POST only: without CSRF protection Spring
-                // would otherwise accept any method.
-                .logout(logout -> logout
-                        .logoutRequestMatcher(PathPatternRequestMatcher.withDefaults()
-                                .matcher(HttpMethod.POST, "/api/auth/logout"))
-                        .addLogoutHandler((request, response, authentication) ->
-                                response.addHeader(HttpHeaders.SET_COOKIE, tokens.clearedCookie().toString()))
-                        .logoutSuccessHandler((request, response, authentication) -> response.setStatus(204)))
                 .build();
     }
 

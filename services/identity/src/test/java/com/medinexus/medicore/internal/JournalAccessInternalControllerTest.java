@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -22,8 +24,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import com.medinexus.medicore.auth.entity.Role;
-import com.medinexus.medicore.auth.service.AccountTokenService;
-import com.medinexus.medicore.auth.service.AuthenticationService;
 import com.medinexus.medicore.config.SecurityConfig;
 import com.medinexus.medicore.journalaccess.JournalAccessMatcher;
 import com.medinexus.medicore.security.jwt.TestTokens;
@@ -33,6 +33,10 @@ import com.medinexus.medicore.security.jwt.UserClaims;
 @WebMvcTest(JournalAccessInternalController.class)
 @Import(SecurityConfig.class)
 class JournalAccessInternalControllerTest {
+    @DynamicPropertySource
+    static void keycloakKeys(DynamicPropertyRegistry registry) {
+        registry.add("medinexus.keycloak.jwk-set-uri", TestTokens::keysUrl);
+    }
 
     private static final String PATH = "/internal/journal-access/patient-registered";
     private static final String BODY = "{\"fhirPatientId\":\"syn-new\",\"personnummer\":\"200412201971\"}";
@@ -42,11 +46,6 @@ class JournalAccessInternalControllerTest {
 
     @MockitoBean
     private JournalAccessMatcher matcher;
-    @MockitoBean
-    private AuthenticationService authenticationService;
-    @MockitoBean
-    private AccountTokenService accountTokens;
-
     private static MockHttpServletRequestBuilder asClinical(String body) {
         return post(PATH).header("Authorization", "Bearer " + TestTokens.tokens().serviceToken("clinical"))
                 .contentType(MediaType.APPLICATION_JSON).content(body);
@@ -85,7 +84,7 @@ class JournalAccessInternalControllerTest {
     void onlyServiceTokensGetIn(Role role) throws Exception {
         mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isUnauthorized()).andExpect(genericError());
-        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(BODY).cookie(TestTokens.cookieFor(
+        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(BODY).header("Authorization", TestTokens.bearer(
                 new UserClaims(42L, "user@example.test", role, null, null, null, null))))
                 .andExpect(status().isForbidden()).andExpect(genericError());
         verifyNoInteractions(matcher);

@@ -13,7 +13,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
  *
  * <p>Only the explicitly configured origins are allowed
  * ({@code medinexus.cors.allowed-origins}); wildcards are rejected. GET, POST
- * and PATCH (profile editing) requests may include session cookies.
+ * and PATCH (profile editing) requests may carry a token.
  */
 @Configuration
 public class CorsConfig implements WebMvcConfigurer {
@@ -32,7 +32,6 @@ public class CorsConfig implements WebMvcConfigurer {
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/api/**")
                 .allowedOrigins(allowedOrigins)
-                .allowedMethods("GET", "POST", "PATCH")
-                .allowCredentials(true);
+                .allowedMethods("GET", "POST", "PATCH");
     }
 }

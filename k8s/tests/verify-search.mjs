@@ -125,8 +125,7 @@ try {
   heading('0. Preconditions')
   for (const who of ['doctor', 'staff', 'patient']) {
     sessions[who] = client(BASE)
-    const r = await sessions[who].call('POST', '/api/auth/login', { email: accounts[who].email, password })
-    check(`${who.toUpperCase()} logs in`, r.status === 200, `status=${r.status}`)
+    check(`${who.toUpperCase()} logs in at Keycloak`, await sessions[who].login(accounts[who].email, password))
   }
   const c = await pickCandidate()
   check('a free FHIR test patient with an encounter, a practitioner and a condition was found (FHIR read-only)', c !== null)
@@ -194,24 +193,24 @@ try {
 
   heading('4. Search + Images: the patient Search returned gets an image and an annotated copy')
   const original = png(40, 30)
-  r = await upload(BASE, sessions.doctor.token, { file: original, patientId: c.patientId })
+  r = await upload(BASE, sessions.doctor, { file: original, patientId: c.patientId })
   check('DOCTOR uploads an image for the patient found by Search -> 201 (Images asks Clinical C6)', r.status === 201, `status=${r.status}`)
   if (r.json?.id) created.push(r.json.id)
   const originalId = r.json?.id
-  r = await annotate(BASE, sessions.doctor.token, originalId, { file: png(40, 30, true), key: crypto.randomUUID() })
+  r = await annotate(BASE, sessions.doctor, originalId, { file: png(40, 30, true), key: crypto.randomUUID() })
   check('DOCTOR annotates it -> 201', r.status === 201, `status=${r.status}`)
   if (r.json?.id) created.push(r.json.id)
   const copyId = r.json?.id
-  r = await annotate(BASE, sessions.staff.token, originalId, { file: png(40, 30) })
+  r = await annotate(BASE, sessions.staff, originalId, { file: png(40, 30) })
   check('STAFF cannot annotate -> 403', r.status === 403, `status=${r.status}`)
-  const listed = await listAll(BASE, sessions.staff.token, c.patientId)
+  const listed = await listAll(BASE, sessions.staff, c.patientId)
   check('the patient\'s gallery holds exactly the original and the annotated copy',
     listed?.length === 2 && listed.some((i) => i.id === originalId && i.originalId === null)
     && listed.some((i) => i.id === copyId && i.originalId === originalId), `listed=${listed?.length}`)
-  const [o, copy] = [await get(BASE, `/api/images/${originalId}`, sessions.doctor.token), await get(BASE, `/api/images/${copyId}`, sessions.doctor.token)]
+  const [o, copy] = [await get(BASE, `/api/images/${originalId}`, sessions.doctor), await get(BASE, `/api/images/${copyId}`, sessions.doctor)]
   check('the original downloads with unchanged bytes, the copy as a different PNG',
     o.status === 200 && o.body.equals(original) && copy.status === 200 && !copy.body.equals(original), `status=${o.status}/${copy.status}`)
-  r = await get(BASE, `/api/images?patientId=${encodeURIComponent(c.patientId)}`, sessions.patient.token)
+  r = await get(BASE, `/api/images?patientId=${encodeURIComponent(c.patientId)}`, sessions.patient)
   check('a PATIENT not linked to this patient cannot list its images -> 403', r.status === 403, `status=${r.status}`)
 } catch (error) {
   check('the run completed', false, error.message.split('\n')[0])

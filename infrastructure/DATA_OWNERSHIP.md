@@ -8,7 +8,7 @@ of data has exactly **one authoritative owner**:
   Practitioner, Observation, Condition, Encounter, DocumentReference (clinical
   notes), Organization and Location.
 - **PostgreSQL owns local accounts**: login identity, the account holder's first
-  and last name and personnummer, phone number, password hash, role and the logical IDs that link an account to its FHIR Patient or Practitioner,
+  and last name and personnummer, phone number, role and the logical IDs that link an account to its FHIR Patient or Practitioner,
   plus journal access requests (which account asks for which FHIR Patient, and the doctor's decision)
   and user-authored messages between local accounts.
 
@@ -21,7 +21,7 @@ explains how it was checked.
 
 | Data | Owner | Where | Status |
 |---|---|---|---|
-| Account: e-mail (login), first and last name, personnummer, optional phone number, password hash, role | PostgreSQL | table `users` | implemented (names since V4, personnummer since V6, phone number since V9) |
+| Account: e-mail (login), first and last name, personnummer, optional phone number, role | PostgreSQL | table `users` | implemented (names since V4, personnummer since V6, phone number since V9) |
 | Link from an account to a FHIR Patient or Practitioner | PostgreSQL | `users.fhir_patient_id`, `users.fhir_practitioner_id` (logical IDs only) | implemented |
 | Journal access requests (US-04.03) | PostgreSQL | table `journal_access_requests` (account ID, FHIR Patient logical ID or none yet, status, reviewer, times) | implemented (V7, V8) |
 | Technical persistence check | PostgreSQL | table `persistence_check` (no application data) | implemented |
@@ -33,7 +33,7 @@ explains how it was checked.
 | Clinical notes (DocumentReference) | HAPI FHIR | KTH server | implemented (US-05.01): created and listed through MediCore (`/api/patients/{id}/notes`, `/api/patients/me/notes`); note text and metadata only in HAPI FHIR, never copied to PostgreSQL |
 | Organization, Location | HAPI FHIR | KTH server | implemented (read, create, update) |
 | Patient images (uploaded PNG/JPEG) | PostgreSQL, Images service | table `images.images`: the image bytes, the FHIR Patient logical ID (reference only), content type, uploading account ID, time; `original_id` on annotated copies (the original's id; NULL on originals) | implemented: upload (`POST /api/images`, NIT-341, NIT-342), listing and retrieval (`GET /api/images?patientId=`, `GET /api/images/{id}`, NIT-344; DOCTOR/STAFF any patient, PATIENT only the linked record); annotated copies (`POST /api/images/{id}/annotated`, NIT-348, DOCTOR only): a new PNG row with the original's patient, the original never changed |
-| Login | browser cookie | signed JWT `medicore_token` (account id, e-mail, role, names, linked FHIR ids); nothing stored on the server | implemented (NIT-327) |
+| Login: password, sessions; a copy of the account's id, e-mail, name, role and FHIR links for the token | Keycloak | its own database `keycloak` | implemented (NIT-1001, NIT-1002, NIT-1021) |
 
 ## PostgreSQL (implemented)
 
@@ -43,7 +43,7 @@ Hibernate never changes it (`spring.jpa.hibernate.ddl-auto=none`).
 | Table | Columns | Purpose | Migration |
 |---|---|---|---|
 | `persistence_check` | `id`, `description` | Technical JPA check; holds no application or patient data | V1 |
-| `users` | `id`, `email` (unique), `password_hash`, `role` (`PATIENT`, `DOCTOR`, `STAFF`), `given_name`, `family_name`, `personnummer` (unique, 12 digits, nullable for older accounts), `phone_number` (optional, `+` and 6-15 digits, not unique), `fhir_patient_id`, `fhir_practitioner_id` | Local accounts, the account holder's display name, personal identity number and contact details, and FHIR ID references | V2, V3, V4, V6, V9 |
+| `users` | `id`, `email` (unique), `role` (`PATIENT`, `DOCTOR`, `STAFF`), `given_name`, `family_name`, `personnummer` (unique, 12 digits, nullable for older accounts), `phone_number` (optional, `+` and 6-15 digits, not unique), `fhir_patient_id`, `fhir_practitioner_id` | Local accounts, the account holder's display name, personal identity number and contact details, and FHIR ID references | V2, V3, V4, V6, V9 |
 | `registered_patients` | `fhir_patient_id` (primary key), `registered_by` (account, `ON DELETE SET NULL`), `registered_at` | Logical IDs of the Patients that belong to MediCore: registered (created) in FHIR by MediCore or imported (existing Patients, reference only); no patient data | V5 |
 | `journal_access_requests` | `id`, `user_id` (account, `ON DELETE CASCADE`), `fhir_patient_id` (references `registered_patients`, `ON DELETE RESTRICT`; `NULL` only while `AWAITING_RECORD`), `status` (`AWAITING_RECORD`, `PENDING`, `APPROVED`, `REJECTED`), `reviewed_by` (account, `ON DELETE SET NULL`), `created_at`, `reviewed_at` | A PATIENT account's own request for access to its journal (created only when the patient asks), the FHIR Patient with the same personnummer once registered, and the doctor's decision; at most one open (`AWAITING_RECORD`/`PENDING`) request per account (partial unique index) | V7, V8 |
 | `flyway_schema_history` | (Flyway) | Applied migrations | – |
@@ -57,7 +57,7 @@ There are five JPA entities, `auth/entity/User`,
 endpoint yet; content must not be logged, and future access must be limited to authorized participants.
 Existing application writes to PostgreSQL are performed by:
 
-- `RegistrationService`: creates an account (e-mail, first and last name, personnummer, password hash, role);
+- `RegistrationService`: creates an account (e-mail, first and last name, personnummer, role), and its Keycloak user with the password;
   the personnummer is required for every new account, validated like a Patient's (12 digits, a real date, no check-digit validation, not in
   the future) and stored as 12 digits; a second account with the same personnummer is rejected (`409`,
   `PERSONNUMMER_TAKEN`). It is never returned by any account endpoint or logged;
@@ -65,9 +65,9 @@ Existing application writes to PostgreSQL are performed by:
   unchanged; an optional `+` and 6-15 digits; not unique);
 - `ProfileService`: the signed-in account only (identified by the session's account ID, never by request input).
   First name, last name and personnummer are **read-only** after registration (`GET /api/auth/profile` shows
-  them). `PATCH /api/auth/profile` changes only `email` (with the current password, unique) and `phone_number`
-  (add, change, remove); any other field is rejected (`FIELD_NOT_EDITABLE`). `POST /api/auth/password` changes
-  only `password_hash` after verifying the current password;
+  them). `PATCH /api/auth/profile` changes only `email` (needs a recent login, unique; also in Keycloak) and `phone_number`
+  (add, change, remove); any other field is rejected (`FIELD_NOT_EDITABLE`). The password is changed
+  on Keycloak's page;
 - `AccountFhirIdentityService`: sets `fhir_patient_id` or
   `fhir_practitioner_id` with a conditional update. It is called only by the
   trusted operator command `FhirIdentityProvisioning`, never by a public
@@ -170,12 +170,10 @@ Rules (enforced by migration V3, `AccountFhirIdentityService` and, for approvals
   registration, and FHIR Patient names cannot be changed through MediCore
   either (only the gender can); existing differences are left as they are.
   An authorized identity-correction workflow does not exist.
-- **Login token**: a signed JWT in the browser's `medicore_token` cookie holds the
-  account id, e-mail, role, first and last name, and the linked FHIR Patient or
-  Practitioner logical id. It holds no clinical data, phone number, personnummer
-  or password hash, and nothing is stored on the server. It is re-issued from the
-  database on login, `GET /api/auth/me`, `GET /api/journal-access/me` and after
-  an e-mail change, so its claims follow the account.
+- **Login token**: a JWT that Keycloak signs, valid for 5 minutes and kept only in the browser's memory. It holds the
+  account id, e-mail, role, first and last name, and the linked FHIR Patient or Practitioner logical id, and no clinical
+  data, phone number or personnummer. Identity keeps Keycloak's copy of these in step at registration, an e-mail
+  change and an approved journal access.
 - **MediPortal**: the frontend does not call the FHIR server and does not use
   `localStorage` or `sessionStorage`.
 

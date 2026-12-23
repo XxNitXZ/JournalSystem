@@ -1,10 +1,11 @@
 // Shared helpers for the Kubernetes verification scripts in k8s/tests (see docs/kubernetes.md, section 10).
-// Node.js 18 or newer (built-in fetch). Never prints tokens, passwords or secret values.
+// Node.js 20 or newer. Never prints tokens, passwords or secret values.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { endsWithin, KEYCLOAK, renew, signIn, signOut } from './keycloak-login.mjs'
 
 export const K8S_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 export const CONTEXT = 'kind-medicore'
@@ -67,7 +68,7 @@ export function cleanupSynthetic({ tag = null, apply }) {
 }
 
 /** Runs SQL as the database owner in postgres-0. Callers check the format of every value they put in. */
-function databaseSql(statement) {
+export function databaseSql(statement) {
   return execFileSync('kubectl', ['--context', CONTEXT, '-n', NAMESPACE, 'exec', '-i', 'postgres-0', '-c', 'postgres', '--',
     'psql', '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-U', 'medinexus', '-d', 'medinexus_db'],
   { input: statement, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
@@ -146,20 +147,19 @@ function secret(key) {
   return line.slice(key.length + 1)
 }
 
-/** Used only to sign an expired and a service token for the negative tests. */
+/** Used only to sign a service token and a token of the old login for the negative tests. */
 export const jwtSecret = () => secret('JWT_SECRET')
 
 // ---------------------------------------------------------------- the synthetic accounts' Keycloak users (NIT-1002)
 
 /** Calls Keycloak's admin API as Identity's own client, which may only manage users. */
-async function keycloakAdmin() {
-  const base = 'http://localhost/auth'
-  const answer = await fetch(`${base}/realms/medicore/protocol/openid-connect/token`, { method: 'POST',
+export async function keycloakAdmin() {
+  const answer = await fetch(`${KEYCLOAK}/realms/medicore/protocol/openid-connect/token`, { method: 'POST',
     body: new URLSearchParams({ grant_type: 'client_credentials', client_id: 'identity', client_secret: secret('KEYCLOAK_IDENTITY_SECRET') }) })
   if (!answer.ok) throw new Error(`Keycloak refused the client "identity" (HTTP ${answer.status}): import the realm again, see docs/kubernetes.md §13`)
   const { access_token: token } = await answer.json()
   return async (method, path, body) => {
-    const res = await fetch(`${base}/admin/realms/medicore${path}`, { method,
+    const res = await fetch(`${KEYCLOAK}/admin/realms/medicore${path}`, { method,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body) })
     if (!res.ok) throw new Error(`Keycloak answered HTTP ${res.status} to ${method} ${path.replace(/\?.*/, '')}`)
@@ -249,25 +249,45 @@ export function checker() {
   return { check, finish, failures: () => failed }
 }
 
-// A cookie-holding HTTP client (the login cookie medicore_token).
+/**
+ * An HTTP client that signs in at Keycloak and sends the access token as `Authorization: Bearer`, like MediPortal. After
+ * `login` it renews the token when it is about to expire; a token that is set by hand is sent as it is.
+ */
 export function client(base) {
   let token = null
+  let refresh = null
+  const set = (tokens) => { token = tokens?.access ?? null; refresh = tokens?.refresh ?? null }
   return {
     get token() { return token },
-    set token(value) { token = value },
+    set token(value) { token = value; refresh = null },
+    /** False if Keycloak refuses the e-mail address or password. */
+    async login(email, password) {
+      set(await signIn(email, password))
+      return token !== null
+    },
+    /** Fetches a new token without signing in again; false if the session has ended. */
+    async renew() {
+      set(refresh && await renew(refresh))
+      return token !== null
+    },
+    /** Ends the session at Keycloak; the current token stays valid for its last minutes. */
+    async logout() { await signOut(refresh) },
+    /** A token that is valid for at least another minute. */
+    async fresh() {
+      if (refresh && endsWithin(token, 60)) await this.renew()
+      return token
+    },
     async call(method, path, body, headers = {}) {
       const h = { Accept: 'application/json', ...headers }
       if (body !== undefined) h['Content-Type'] = 'application/json'
-      if (token) h.Cookie = `medicore_token=${token}`
+      const current = await this.fresh()
+      if (current) h.Authorization = `Bearer ${current}`
       const res = await fetch(base + path, { method, headers: h, redirect: 'manual',
         body: body === undefined ? undefined : JSON.stringify(body) })
-      const setCookie = res.headers.get('set-cookie') ?? ''
-      const match = setCookie.match(/medicore_token=([^;]*)/)
-      if (match) token = match[1] || null
       const text = await res.text()
       let json = null
       try { json = text ? JSON.parse(text) : null } catch { /* not JSON */ }
-      return { status: res.status, json, text, setCookie, server: res.headers.get('server'),
+      return { status: res.status, json, text, setCookie: res.headers.get('set-cookie') ?? '', server: res.headers.get('server'),
         type: res.headers.get('content-type') ?? '' }
     },
   }

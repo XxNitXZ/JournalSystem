@@ -9,6 +9,7 @@
 #   MEDICORE_STAFF_EMAIL    MEDICORE_STAFF_PASSWORD
 #   MEDICORE_PATIENT_EMAIL  MEDICORE_PATIENT_PASSWORD
 #   MEDICORE_PATIENT2_EMAIL MEDICORE_PATIENT2_PASSWORD   (a second linked patient, for "other patient" checks)
+# The passwords are those in Keycloak; with-tokens.mjs signs each user in there and gives Hurl the access tokens.
 # Missing ones are asked for. They reach Hurl as secrets (HURL_SECRET_*), so Hurl masks them as *** in its output and
 # in the HTML report, and they never appear on the command line. The report is written to tests/hurl/report/.
 set -euo pipefail
@@ -21,6 +22,7 @@ FOLDERS=(identity clinical messaging images search scenarios)
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 command -v hurl >/dev/null 2>&1 || die "hurl is not installed (macOS: brew install hurl; see https://hurl.dev)."
+command -v node >/dev/null 2>&1 || die "Node.js is not installed (needed to sign in at Keycloak)."
 
 BASE_URL="$(sed -n 's/^base_url=//p' "$ENV_FILE" | tr -d '\r')"   # \r: a CRLF checkout on Windows (Git Bash, WSL)
 curl -s -o /dev/null --max-time 5 "$BASE_URL/" \
@@ -70,6 +72,6 @@ head -c $((10 * 1024 * 1024 + 1)) /dev/zero > "$HERE/.generated/too-large.png"
 rm -rf "$REPORT"
 echo "==> Running ${#FILES[@]} Hurl file(s) against $BASE_URL"
 status=0
-hurl --test --variables-file "$ENV_FILE" --file-root "$HERE" --report-html "$REPORT" "${FILES[@]}" || status=$?
+node "$HERE/with-tokens.mjs" hurl --test --variables-file "$ENV_FILE" --file-root "$HERE" --report-html "$REPORT" "${FILES[@]}" || status=$?
 echo "==> HTML report: $REPORT/index.html"
 exit "$status"

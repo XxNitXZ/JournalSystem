@@ -29,10 +29,11 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
 import com.medinexus.medicore.auth.dto.UserDto;
 import com.medinexus.medicore.auth.service.AuthenticationService;
 import com.medinexus.medicore.common.exception.ApiError;
-import com.medinexus.medicore.security.jwt.CookieBearerTokenResolver;
+import com.medinexus.medicore.oldlogin.CookieBearerTokenResolver;
 import com.medinexus.medicore.security.jwt.JwtPrincipalConverter;
 import com.medinexus.medicore.security.jwt.JwtSecurityConfig;
-import com.medinexus.medicore.security.jwt.JwtTokenService;
+import com.medinexus.medicore.oldlogin.OldLoginConfig;
+import com.medinexus.medicore.oldlogin.OldLoginTokens;
 
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
@@ -45,7 +46,7 @@ import jakarta.servlet.http.HttpServletResponse;
  */
 @Configuration
 @EnableWebSecurity
-@Import(JwtSecurityConfig.class)
+@Import({JwtSecurityConfig.class, OldLoginConfig.class})
 public class SecurityConfig {
 
     /** Every role a person can have; service tokens ({@code ROLE_SERVICE}) are excluded. */
@@ -68,7 +69,7 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, CookieBearerTokenResolver tokenResolver,
-            JwtDecoder jwtDecoder, JwtPrincipalConverter principalConverter, JwtTokenService tokens) throws Exception {
+            JwtDecoder jwtDecoder, JwtPrincipalConverter principalConverter, OldLoginTokens tokens) throws Exception {
         // Tokens are checked by a manager that knows only JWTs. Without it, Spring would fall back to the password
         // AuthenticationManager above for a rejected token and try it as an e-mail and password.
         JwtAuthenticationProvider jwtProvider = new JwtAuthenticationProvider(jwtDecoder);

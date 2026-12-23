@@ -43,8 +43,6 @@ configMapGenerator:
       - KEYCLOAK_JWKS_URL=http://keycloak:8080/auth/realms/medicore/protocol/openid-connect/certs
       # Where Identity creates and updates Keycloak users (NIT-1002).
       - KEYCLOAK_URL=http://keycloak:8080/auth
-      # Plain http on localhost, so the cookie can't require HTTPS.
-      - JWT_COOKIE_SECURE=false
   # Connection settings of the Images service (Node.js, NIT-868), in node-postgres' own PG* variables instead of a
   # JDBC URL. It listens on 3000, not 8080.
   - name: images-config

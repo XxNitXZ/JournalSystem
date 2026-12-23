@@ -72,7 +72,6 @@ class AccountFhirIdentityServiceIntegrationTest {
         service.assign(accountId, id);
         User saved = repository.findById(accountId).orElseThrow();
         assertThat(saved.getRole()).isEqualTo(role);
-        assertThat(saved.getPasswordHash()).isEqualTo("synthetic-hash");
         assertThat(saved.getFhirPatientId()).isEqualTo(role == Role.PATIENT ? id : null);
         assertThat(saved.getFhirPractitionerId()).isEqualTo(role == Role.PATIENT ? null : id);
     }
@@ -141,7 +140,6 @@ class AccountFhirIdentityServiceIntegrationTest {
     private Long create(Role role) {
         User user = new User();
         user.setEmail(UUID.randomUUID() + "@example.test");
-        user.setPasswordHash("synthetic-hash");
         user.setRole(role);
         Long id = repository.saveAndFlush(user).getId();
         created.add(id);

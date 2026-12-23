@@ -14,12 +14,10 @@ const { check, finish } = checker()
 console.log(`Base: ${BASE}  accounts of run tag: ${tag}`)
 
 const patient = client(BASE), doctor = client(BASE)
-let r = await patient.call('POST', '/api/auth/login', { email: accounts.patient.email, password })
-check(`[${label}] PATIENT logs in (account survived)`, r.status === 200 && patient.token, `status=${r.status}`)
-r = await doctor.call('POST', '/api/auth/login', { email: accounts.doctor.email, password })
-check(`[${label}] DOCTOR logs in (account survived)`, r.status === 200 && doctor.token, `status=${r.status}`)
+check(`[${label}] PATIENT logs in at Keycloak (login survived)`, await patient.login(accounts.patient.email, password))
+check(`[${label}] DOCTOR logs in at Keycloak (login survived)`, await doctor.login(accounts.doctor.email, password))
 if (patient.token && doctor.token) {
-  r = await patient.call('GET', '/api/auth/me')
+  let r = await patient.call('GET', '/api/auth/me')
   check(`[${label}] /api/auth/me -> the PATIENT`, r.status === 200 && r.json?.email === accounts.patient.email)
   r = await patient.call('GET', `/api/messages/conversations/${accounts.doctor.id}`)
   check(`[${label}] stored question and reply are still there`, r.status === 200

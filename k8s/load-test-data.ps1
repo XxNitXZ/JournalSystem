@@ -41,12 +41,12 @@ try {
     # The pipe runs in cmd, not PowerShell: PowerShell 5.1 re-encodes text piped between programs, which could change
     # names with å, ä or ö. PGPASSWORD reaches docker through the environment, never through the command line.
     $env:PGPASSWORD = $env:LOCAL_DB_PASSWORD
-    $dump = "docker exec -e PGPASSWORD $LocalContainer pg_dump -U $LocalUser -d $LocalDb --data-only --disable-triggers " +
-        "--no-owner --no-privileges --schema=identity --schema=clinical --schema=messaging " +
-        "--exclude-table=*.flyway_schema_history"
-    $load = "kubectl -n $Namespace exec -i postgres-0 -- psql -v ON_ERROR_STOP=1 -U medinexus -d medinexus_db --quiet --single-transaction"
+    $dump = "docker exec -i -e PGPASSWORD $LocalContainer sh -s $LocalUser $LocalDb < `"$PSScriptRoot\dump-test-data.sh`""
+    $load = "kubectl -n $Namespace exec -i postgres-0 -- psql -v ON_ERROR_STOP=1 -U medinexus -d medinexus_db --quiet"
     cmd /c "$dump | $load > NUL"
     if ($LASTEXITCODE -ne 0) { throw "The copy failed (exit code $LASTEXITCODE); the cluster's tables were left unchanged." }
+    # cmd only reports the last command's exit code. If reading the local database failed, psql got no COMMIT and stored nothing.
+    if ((Get-ClusterCount 'identity.users') -eq '0') { throw 'Nothing was copied: the local database could not be read (see the message above), or it has no accounts.' }
 }
 finally {
     Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue

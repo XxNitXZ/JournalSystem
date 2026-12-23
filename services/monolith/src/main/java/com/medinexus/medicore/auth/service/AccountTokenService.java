@@ -9,8 +9,8 @@ import org.springframework.transaction.annotation.Transactional;
 import com.medinexus.medicore.auth.dto.UserDto;
 import com.medinexus.medicore.auth.entity.User;
 import com.medinexus.medicore.auth.repository.UserRepository;
-import com.medinexus.medicore.security.jwt.JwtTokenService;
-import com.medinexus.medicore.security.jwt.UserClaims;
+import com.medinexus.medicore.oldlogin.OldLoginTokens;
+import com.medinexus.medicore.oldlogin.UserClaims;
 
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -24,9 +24,9 @@ import jakarta.servlet.http.HttpServletResponse;
 public class AccountTokenService {
 
     private final UserRepository users;
-    private final JwtTokenService tokens;
+    private final OldLoginTokens tokens;
 
-    public AccountTokenService(UserRepository users, JwtTokenService tokens) {
+    public AccountTokenService(UserRepository users, OldLoginTokens tokens) {
         this.users = users;
         this.tokens = tokens;
     }

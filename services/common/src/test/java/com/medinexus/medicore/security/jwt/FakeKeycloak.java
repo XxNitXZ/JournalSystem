@@ -89,6 +89,15 @@ public final class FakeKeycloak implements AutoCloseable {
         return token(role, accountId, claims -> { });
     }
 
+    /** A valid access token with exactly these details, issued at {@code issuedAt}. */
+    String token(UserClaims user, Instant issuedAt) {
+        return token(user.role().name(), user.accountId(), claims -> claims
+                .issueTime(Date.from(issuedAt)).expirationTime(Date.from(issuedAt.plusSeconds(300)))
+                .claim("email", user.email()).claim("given_name", user.givenName())
+                .claim("family_name", user.familyName()).claim("fhirPatientId", user.fhirPatientId())
+                .claim("fhirPractitionerId", user.fhirPractitionerId()));
+    }
+
     /** The same with changed claims, to make it invalid. */
     public String token(String role, long accountId, Consumer<JWTClaimsSet.Builder> change) {
         return sign(key, claims(role, accountId, change));

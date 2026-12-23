@@ -10,6 +10,7 @@ import static org.hamcrest.Matchers.is;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -26,7 +27,10 @@ import com.medinexus.medicore.search.support.TestTokens;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 
-/** Who may search (US-05.01, task 3): the same token rules as the Spring services, docs/architecture.md §9. */
+/**
+ * Who may search (US-05.01, task 3), and MediCore's own service tokens (users' tokens: KeycloakTokensTest): the same rules
+ * as the Spring services, docs/architecture.md §9.
+ */
 @QuarkusTest
 @QuarkusTestResource(FakeFhirServer.class)
 class AuthenticationTest {
@@ -45,32 +49,25 @@ class AuthenticationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"DOCTOR", "STAFF"})
-    void doctorsAndStaffMaySearchWithTheCookie(String role) {
-        given().cookie(TestTokens.COOKIE, TestTokens.user(role)).when().get(SEARCH).then().statusCode(200);
+    void doctorsAndStaffMaySearch(String role) {
+        given().auth().oauth2(TestTokens.user(role)).when().get(SEARCH).then().statusCode(200);
+    }
+
+    /** Only the Authorization header counts: neither the old login's cookie nor a valid token in a cookie (NIT-1021). */
+    @Test
+    void cookiesAreNeverRead() {
+        for (String token : List.of(TestTokens.sign(TestTokens.oldLoginClaims("DOCTOR")), TestTokens.user("DOCTOR"))) {
+            given().cookie("medicore_token", token).when().get(SEARCH).then().statusCode(401);
+        }
+        given().auth().oauth2(TestTokens.user("DOCTOR")).cookie("medicore_token", "abc.def.ghi")
+                .when().get(SEARCH).then().statusCode(200);
     }
 
     @Test
-    void aBearerHeaderWorksToo() {
-        given().header("Authorization", "Bearer " + TestTokens.user("STAFF")).when().get(SEARCH).then().statusCode(200);
-    }
-
-    /** Like Spring and Images: a cookie left from the old login never overrides a Keycloak token (NIT-985). */
-    @Test
-    void withBothTheBearerHeaderIsUsed() {
-        given().header("Authorization", "Bearer " + TestTokens.user("DOCTOR"))
-                .cookie(TestTokens.COOKIE, "abc.def.ghi").when().get(SEARCH).then().statusCode(200);
-        given().header("Authorization", "Bearer " + TestTokens.user("PATIENT"))
-                .cookie(TestTokens.COOKIE, TestTokens.user("DOCTOR")).when().get(SEARCH).then().statusCode(403);
-        given().header("Authorization", "Bearer abc.def.ghi")
-                .cookie(TestTokens.COOKIE, TestTokens.user("DOCTOR")).when().get(SEARCH).then().statusCode(401);
-    }
-
-    /** An Authorization header with another scheme isn't a token: the cookie is used, as in Spring. */
-    @Test
-    void aNonBearerAuthorizationHeaderIsIgnored() {
-        given().header("Authorization", "Basic dXNlcjpwYXNz")
-                .cookie(TestTokens.COOKIE, TestTokens.user("DOCTOR")).when().get(SEARCH).then().statusCode(200);
-        given().header("Authorization", "Basic dXNlcjpwYXNz").when().get(SEARCH).then().statusCode(401);
+    void anotherSchemeOrABadHeaderGives401() {
+        for (String header : List.of("Basic dXNlcjpwYXNz", "Bearer", "Bearer ", "Bearer not a token")) {
+            given().header("Authorization", header).when().get(SEARCH).then().statusCode(401);
+        }
     }
 
     @Test
@@ -84,20 +81,18 @@ class AuthenticationTest {
         Instant now = Instant.now();
         return Stream.of(
                 Arguments.of("not a JWT", "abc.def.ghi"),
-                Arguments.of("signed with another key", TestTokens.userClaims("DOCTOR").signWithSecret(TestTokens.OTHER_SECRET)),
-                Arguments.of("expired beyond the 60 s skew", TestTokens.sign(TestTokens.userClaims("DOCTOR")
+                Arguments.of("the old login's user token", TestTokens.sign(TestTokens.oldLoginClaims("DOCTOR"))),
+                Arguments.of("signed with another key", TestTokens.serviceClaims().signWithSecret(TestTokens.OTHER_SECRET)),
+                Arguments.of("expired beyond the 60 s skew", TestTokens.sign(TestTokens.serviceClaims()
                         .issuedAt(now.minusSeconds(1800)).expiresAt(now.minusSeconds(120)))),
-                Arguments.of("wrong issuer", TestTokens.sign(TestTokens.userClaims("DOCTOR").issuer("someone-else"))),
-                Arguments.of("no typ", TestTokens.sign(TestTokens.userClaims("DOCTOR").remove("typ"))),
-                Arguments.of("unknown typ", TestTokens.sign(TestTokens.userClaims("DOCTOR").claim("typ", "admin"))),
-                Arguments.of("non-numeric subject", TestTokens.sign(TestTokens.userClaims("DOCTOR").subject("abc"))),
-                Arguments.of("zero subject", TestTokens.sign(TestTokens.userClaims("DOCTOR").subject("0"))),
-                Arguments.of("unknown role", TestTokens.sign(TestTokens.userClaims("ADMIN"))),
-                Arguments.of("no email", TestTokens.sign(TestTokens.userClaims("DOCTOR").remove("email"))),
-                Arguments.of("service type with a user role", TestTokens.sign(TestTokens.userClaims("DOCTOR")
-                        .claim("typ", "service").subject("clinical"))),
-                Arguments.of("unsigned (alg none)", unsigned("{\"iss\":\"medicore\",\"sub\":\"42\",\"typ\":\"user\","
-                        + "\"role\":\"DOCTOR\",\"email\":\"x@example.test\",\"exp\":" + now.plusSeconds(600).getEpochSecond() + "}")));
+                Arguments.of("wrong issuer", TestTokens.sign(TestTokens.serviceClaims().issuer("someone-else"))),
+                Arguments.of("no typ", TestTokens.sign(TestTokens.serviceClaims().remove("typ"))),
+                Arguments.of("unknown typ", TestTokens.sign(TestTokens.serviceClaims().claim("typ", "admin"))),
+                Arguments.of("invalid service name", TestTokens.sign(TestTokens.serviceClaims().subject("42"))),
+                Arguments.of("service type with a user role", TestTokens.sign(TestTokens.serviceClaims()
+                        .claim("role", "DOCTOR"))),
+                Arguments.of("unsigned (alg none)", unsigned("{\"iss\":\"medicore\",\"sub\":\"clinical\",\"typ\":\"service\","
+                        + "\"role\":\"SERVICE\",\"exp\":" + now.plusSeconds(600).getEpochSecond() + "}")));
     }
 
     /** A token with {@code alg: none} and no signature, as an attacker would forge it. */
@@ -110,14 +105,14 @@ class AuthenticationTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("unusableTokens")
     void unusableTokensGive401(String why, String token) {
-        given().cookie(TestTokens.COOKIE, token).when().get(SEARCH)
+        given().auth().oauth2(token).when().get(SEARCH)
                 .then().statusCode(401).body("status", is(401)).body("error", is("Unauthorized"));
         fhir.verify(0, getRequestedFor(urlPathEqualTo("/fhir/Practitioner")));
     }
 
     @Test
     void patientsGet403() {
-        given().cookie(TestTokens.COOKIE, TestTokens.user("PATIENT")).when().get(SEARCH)
+        given().auth().oauth2(TestTokens.user("PATIENT")).when().get(SEARCH)
                 .then().statusCode(403).body("status", is(403)).body("message", is("You do not have access to this."));
     }
 
@@ -129,7 +124,7 @@ class AuthenticationTest {
 
     @Test
     void healthAndOpenApiNeedNoTokenAndIgnoreABadOne() {
-        given().cookie(TestTokens.COOKIE, "abc.def.ghi").when().get("/q/health/ready").then().statusCode(200);
+        given().auth().oauth2("abc.def.ghi").when().get("/q/health/ready").then().statusCode(200);
         given().when().get("/q/openapi").then().statusCode(200);
     }
 }

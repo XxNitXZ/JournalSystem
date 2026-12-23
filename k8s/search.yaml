@@ -1,6 +1,6 @@
 # Search: reactive Quarkus service for read-only FHIR searches (EPIC-05, US-05.01). Reached at http://search:8080 by the
-# Ingress (/api/search). No database: it only calls the external FHIR server (FHIR_BASE_URL) and verifies the login
-# cookie with JWT_SECRET. See identity.yaml for what each part does; the differences are noted here.
+# Ingress (/api/search). No database: it only calls the external FHIR server (FHIR_BASE_URL) and verifies the tokens.
+# See identity.yaml for what each part does; the differences are noted here.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

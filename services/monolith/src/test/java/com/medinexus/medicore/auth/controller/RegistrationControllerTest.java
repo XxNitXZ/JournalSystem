@@ -3,7 +3,7 @@ package com.medinexus.medicore.auth.controller;
 import static com.medinexus.medicore.common.exception.ApiErrorMatchers.apiError;
 import static com.medinexus.medicore.common.exception.ApiErrorMatchers.genericError;
 import static com.medinexus.medicore.auth.TestAccounts.account;
-import static com.medinexus.medicore.security.jwt.TestTokens.tokenCookie;
+import static com.medinexus.medicore.oldlogin.OldLoginTestTokens.tokenCookie;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;

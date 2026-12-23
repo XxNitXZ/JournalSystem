@@ -23,5 +23,6 @@ Quick start (Windows PowerShell; macOS/Linux: the same names with `.sh`, run wit
 | `ingress.yaml` | Path routes from http://localhost to the Services (`ingressClassName: contour`) |
 | `cluster-up.*`, `deploy.*`, `redeploy.*`, `reset.*`, `lib.*` | Automation (NIT-366) |
 | `generate-secrets.*`, `secrets.env.example` | Creates the gitignored `secrets.env`, or adds missing keys without changing existing values |
-| `load-test-data.*` | Optional: copies rows from a local development database into the cluster |
+| `load-test-data.*` | Optional: copies rows from a local development database into the cluster (`dump-test-data.sh` is the part that reads them) |
+| `move-accounts-to-keycloak.mjs` | Gives existing accounts a login in Keycloak, with a new password (docs/kubernetes.md §13) |
 | `tests/` | Verification of the running cluster: `node k8s/tests/verify-platform.mjs`, `verify-data.mjs`, `verify-replicas.mjs`, `verify-images.mjs`, `verify-search.mjs` (docs/kubernetes.md §10, §11) |

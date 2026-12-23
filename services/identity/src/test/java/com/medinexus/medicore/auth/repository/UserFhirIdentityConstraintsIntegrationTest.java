@@ -53,7 +53,6 @@ class UserFhirIdentityConstraintsIntegrationTest {
     void persistsAndReloadsTheCompatibleReference(Role role) {
         User user = new User();
         user.setEmail(UUID.randomUUID() + "@example.test");
-        user.setPasswordHash("synthetic-hash");
         user.setRole(role);
         String id = UUID.randomUUID().toString();
         if (role == Role.PATIENT) user.setFhirPatientId(id);
@@ -129,9 +128,9 @@ class UserFhirIdentityConstraintsIntegrationTest {
     private String insert(String role, String patientId, String practitionerId) {
         String email = UUID.randomUUID() + "@example.test";
         jdbc.update("""
-                INSERT INTO users (email, password_hash, role, fhir_patient_id, fhir_practitioner_id)
-                VALUES (?, ?, ?, ?, ?)
-                """, email, "synthetic-hash", role, patientId, practitionerId);
+                INSERT INTO users (email, role, fhir_patient_id, fhir_practitioner_id)
+                VALUES (?, ?, ?, ?)
+                """, email, role, patientId, practitionerId);
         return email;
     }
 

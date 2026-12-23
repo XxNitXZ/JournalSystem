@@ -14,10 +14,9 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.json.JsonString;
 
 /**
- * Rejects a correctly signed token whose claims don't have the shape MediCore writes, the same rules as common's
- * MediCoreClaimsValidator: a user token has {@code typ=user}, a positive numeric {@code sub}, a user role and an
- * {@code email}; a service token has {@code typ=service}, {@code role=SERVICE} and a service name as {@code sub}.
- * Anything else gives 401, like a forged token.
+ * Of the tokens signed with MediCore's own secret, accepts only service tokens, the same rules as common's
+ * MediCoreClaimsValidator: {@code typ=service}, {@code role=SERVICE} and a service name as {@code sub}. Anything else
+ * gives 401, like a forged token, also the user tokens of the old login (NIT-1021).
  *
  * <p>Keycloak's tokens have other claims, which {@link KeycloakTokens} has already checked.
  *
@@ -41,25 +40,15 @@ public class MediCoreClaimsCheck implements SecurityIdentityAugmentor {
             return Uni.createFrom().item(identity);
         }
         // The issuer was verified together with the signature, so it can be trusted here.
-        return keycloakIssuer.equals(token.getIssuer()) || hasMediCoreShape(token)
+        return keycloakIssuer.equals(token.getIssuer()) || isServiceToken(token)
                 ? Uni.createFrom().item(identity)
                 : Uni.createFrom().failure(new AuthenticationFailedException("Unexpected token claims"));
     }
 
-    static boolean hasMediCoreShape(JsonWebToken token) {
-        String type = text(token, "typ");
+    static boolean isServiceToken(JsonWebToken token) {
         String subject = token.getSubject();
-        String role = text(token, "role");
-        if (subject == null || role == null || token.getExpirationTime() <= 0) {
-            return false;
-        }
-        if ("user".equals(type)) {
-            return isAccountId(subject) && USER_ROLES.contains(role) && text(token, "email") != null;
-        }
-        if ("service".equals(type)) {
-            return "SERVICE".equals(role) && subject.matches("[a-z][a-z0-9-]{0,31}");
-        }
-        return false;
+        return "service".equals(text(token, "typ")) && "SERVICE".equals(text(token, "role"))
+                && subject != null && subject.matches("[a-z][a-z0-9-]{0,31}") && token.getExpirationTime() > 0;
     }
 
     /** A claim as plain text; null if it's missing or not a string. */
@@ -69,13 +58,5 @@ public class MediCoreClaimsCheck implements SecurityIdentityAugmentor {
             return json.getString();
         }
         return value instanceof String s ? s : null;
-    }
-
-    private static boolean isAccountId(String subject) {
-        try {
-            return Long.parseLong(subject) > 0;
-        } catch (NumberFormatException notNumeric) {
-            return false;
-        }
     }
 }

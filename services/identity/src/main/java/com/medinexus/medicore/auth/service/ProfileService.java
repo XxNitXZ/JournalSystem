@@ -2,6 +2,7 @@ package com.medinexus.medicore.auth.service;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,8 +43,11 @@ public class ProfileService {
         this.keycloakUsers = keycloakUsers;
     }
 
-    /** The result of a contact change: the account and the principal to keep in the session. */
-    public record ContactChange(AccountProfileDto profile, UserDto principal) {
+    /** The signed-in account as it is stored now; empty if it was deleted after the token was issued. */
+    @Transactional(readOnly = true)
+    public Optional<UserDto> signedIn(UserDto principal) {
+        return repository.findById(principal.id()).map(user -> new UserDto(user.getId(), user.getEmail(),
+                user.getRole(), user.getGivenName(), user.getFamilyName()));
     }
 
     /** @throws AccessDeniedException without a principal or if the account no longer exists */
@@ -62,7 +66,7 @@ public class ProfileService {
      * @throws AccessDeniedException  without a principal or if the account no longer exists
      */
     @Transactional
-    public ContactChange updateContact(UserDto principal, ProfileUpdateRequest update, Instant signedInAt) {
+    public AccountProfileDto updateContact(UserDto principal, ProfileUpdateRequest update, Instant signedInAt) {
         User account = account(principal);
         if (update == null || !update.emailPresent() && !update.phoneNumberPresent()) {
             throw new AccountChangeException("NOTHING_TO_CHANGE");
@@ -105,11 +109,8 @@ public class ProfileService {
         }
         // Last, so that nothing in MediCore can fail after Keycloak has changed.
         if (emailChanges) changeKeycloakEmail(account.getId(), oldEmail, email);
-        AccountProfileDto profile = new AccountProfileDto(account.getGivenName(), account.getFamilyName(),
+        return new AccountProfileDto(account.getGivenName(), account.getFamilyName(),
                 account.getPersonnummer(), email, phoneNumber, account.getRole());
-        UserDto newPrincipal = new UserDto(account.getId(), email, account.getRole(), account.getGivenName(),
-                account.getFamilyName());
-        return new ContactChange(profile, newPrincipal);
     }
 
     /** Changes the address in Keycloak, and changes it back if this transaction is rolled back afterwards. */
@@ -144,7 +145,7 @@ public class ProfileService {
 
     /**
      * A new e-mail is a new login name, so a forgotten open browser must not be enough to change it. The login time
-     * comes from Keycloak's token; the old login's cookie has none, so it can't change the e-mail.
+     * comes from Keycloak's token.
      */
     private static void requireRecentLogin(User account, Instant signedInAt) {
         if (signedInAt == null || signedInAt.isBefore(Instant.now().minus(RECENT_LOGIN))) {

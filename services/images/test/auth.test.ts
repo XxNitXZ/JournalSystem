@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { png } from './helpers/images.ts'
 import { testApp, uploadForm } from './helpers/fakes.ts'
 import type { TestApp } from './helpers/fakes.ts'
-import { OTHER_SECRET, sign, serviceClaims, userClaims, userToken, without } from './helpers/tokens.ts'
+import { expiredToken, forgedToken, keycloakToken } from './helpers/keycloak.ts'
+import { oldLoginToken, sign, serviceClaims } from './helpers/tokens.ts'
 
 let t: TestApp
 beforeEach(async () => { t = await testApp() })
@@ -15,7 +16,6 @@ async function upload(headers: Record<string, string>) {
   const form = uploadForm(png(), 'pat-1')
   return t.app.inject({ method: 'POST', url: '/api/images', payload: form.payload, headers: { ...form.headers, ...headers } })
 }
-const cookie = (token: string) => ({ cookie: `medicore_token=${token}` })
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` })
 
 function assertNothingHappened() {
@@ -24,17 +24,15 @@ function assertNothingHappened() {
 }
 
 describe('allowed roles', () => {
-  test('DOCTOR and STAFF may upload, with the cookie or a Bearer header', async () => {
+  test('DOCTOR and STAFF may upload', async () => {
     for (const role of ['DOCTOR', 'STAFF']) {
-      const token = await userToken(role)
-      assert.equal((await upload(cookie(token))).statusCode, 201, `${role} cookie`)
-      assert.equal((await upload(bearer(token))).statusCode, 201, `${role} bearer`)
+      assert.equal((await upload(bearer(await keycloakToken(role)))).statusCode, 201, role)
     }
-    assert.equal(t.images.stored.length, 4)
+    assert.equal(t.images.stored.length, 2)
   })
 
   test('PATIENT is forbidden (403)', async () => {
-    const response = await upload(cookie(await userToken('PATIENT')))
+    const response = await upload(bearer(await keycloakToken('PATIENT')))
     assert.equal(response.statusCode, 403)
     assert.deepEqual(response.json(), { status: 403, error: 'Forbidden', message: 'You do not have access to this.' })
     assertNothingHappened()
@@ -50,13 +48,16 @@ describe('allowed roles', () => {
 describe('401 for every unusable token', () => {
   const cases: Array<[string, () => Promise<Record<string, string>>]> = [
     ['no token', () => Promise.resolve({})],
-    ['empty cookie', () => Promise.resolve({ cookie: 'medicore_token=' })],
-    ['expired', async () => cookie(await sign(userClaims('DOCTOR', { iat: Math.floor(Date.now() / 1000) - 1900, exp: Math.floor(Date.now() / 1000) - 61 })))],
-    ['malformed', () => Promise.resolve(cookie('not.a.jwt'))],
-    ['forged (other key)', async () => cookie(await sign(userClaims('DOCTOR'), { key: OTHER_SECRET }))],
-    ['wrong issuer', async () => cookie(await sign(userClaims('DOCTOR', { iss: 'elsewhere' })))],
-    ['no email claim', async () => cookie(await sign(without(userClaims('DOCTOR'), 'email')))],
-    ['unknown role', async () => cookie(await sign(userClaims('ADMIN')))],
+    ['a valid token in a cookie', async () => ({ cookie: `medicore_token=${await keycloakToken('DOCTOR')}` })],
+    ['the old login\'s cookie', async () => ({ cookie: `medicore_token=${await oldLoginToken('DOCTOR')}` })],
+    ['the old login\'s token as Bearer', async () => bearer(await oldLoginToken('DOCTOR'))],
+    ['expired', async () => bearer(await expiredToken('DOCTOR', 90))],
+    ['malformed', () => Promise.resolve(bearer('not.a.jwt'))],
+    ['forged (other key)', async () => bearer(await forgedToken('DOCTOR'))],
+    ['wrong issuer', async () => bearer(await keycloakToken('DOCTOR', { iss: 'elsewhere' }))],
+    ['no email claim', async () => bearer(await keycloakToken('DOCTOR', { email: undefined }))],
+    ['unknown role', async () => bearer(await keycloakToken('ADMIN'))],
+    ['another scheme (Basic)', () => Promise.resolve({ authorization: 'Basic dXNlcjpwYXNz' })],
     ['malformed Bearer header', () => Promise.resolve({ authorization: 'Bearer not a token' })],
     ['Bearer without token', () => Promise.resolve({ authorization: 'Bearer ' })],
   ]
@@ -70,35 +71,7 @@ describe('401 for every unusable token', () => {
   }
 })
 
-describe('token resolution, as CookieBearerTokenResolver', () => {
-  test('the cookie is found like Spring finds it: first non-blank medicore_token, among other cookies', async () => {
-    const token = await userToken('DOCTOR')
-    assert.equal((await upload({ cookie: `theme=dark; medicore_token=${token}; lang=sv` })).statusCode, 201, 'among others')
-    assert.equal((await upload({ cookie: `medicore_token=; medicore_token=${token}` })).statusCode, 201, 'empty one skipped')
-    assert.equal((await upload({ cookie: `medicore_token=${token}; medicore_token=forged` })).statusCode, 201, 'first wins')
-    assert.equal((await upload({ cookie: `medicore_token=forged; medicore_token=${token}` })).statusCode, 401, 'first wins')
-    assert.equal((await upload({ cookie: `xmedicore_token=${token}` })).statusCode, 401, 'other name')
-    // Not URL-decoded (Tomcat doesn't decode either): an encoded token is a different, invalid token.
-    assert.equal((await upload({ cookie: `medicore_token=${token.replaceAll('.', '%2E')}` })).statusCode, 401, 'encoded')
-  })
-
-  test('a Bearer header wins over the cookie', async () => {
-    const response = await upload({ ...cookie(await userToken('DOCTOR')), ...bearer(await userToken('PATIENT')) })
-    assert.equal(response.statusCode, 403)
-  })
-
-  test('a bad Bearer header is 401 even with a valid cookie', async () => {
-    const response = await upload({ ...cookie(await userToken('DOCTOR')), ...bearer('forged.token.value') })
-    assert.equal(response.statusCode, 401)
-  })
-
-  test('other schemes (Basic) are ignored and the cookie is used', async () => {
-    const response = await upload({ ...cookie(await userToken('STAFF')), authorization: 'Basic dXNlcjpwYXNz' })
-    assert.equal(response.statusCode, 201)
-  })
-
-  test('the creator is the account in the token', async () => {
-    await upload(cookie(await userToken('STAFF', { sub: '9007199254740993' })))
-    assert.equal(t.images.stored[0]?.createdBy, '9007199254740993')
-  })
+test('the creator is the account in the token', async () => {
+  await upload(bearer(await keycloakToken('STAFF', { account_id: '9007199254740993' })))
+  assert.equal(t.images.stored[0]?.createdBy, '9007199254740993')
 })

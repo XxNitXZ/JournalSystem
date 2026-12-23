@@ -15,13 +15,22 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import com.medinexus.medicore.auth.entity.Role;
 
 /**
- * Rejects a correctly signed token whose claims don't have the shape MediCore writes, so the principal converter
+ * Rejects a correctly signed token whose claims don't have the shape MediCore expects, so the principal converter
  * never has to guess. A rejected token gives 401, like a forged one.
+ *
+ * <p>Each issuer may only make one kind of token: Keycloak {@code user}, MediCore itself {@code service}. So whoever has
+ * {@code JWT_SECRET} can't sign in as a user.
  */
 public class MediCoreClaimsValidator implements OAuth2TokenValidator<Jwt> {
 
     private static final OAuth2TokenValidatorResult INVALID =
             OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Unexpected token claims", null));
+
+    private final String allowedType;
+
+    public MediCoreClaimsValidator(String allowedType) {
+        this.allowedType = allowedType;
+    }
 
     @Override
     public OAuth2TokenValidatorResult validate(Jwt token) {
@@ -29,6 +38,7 @@ public class MediCoreClaimsValidator implements OAuth2TokenValidator<Jwt> {
         String subject = token.getSubject();
         String role = token.getClaimAsString(CLAIM_ROLE);
         if (subject == null || role == null || token.getExpiresAt() == null) return INVALID;
+        if (!allowedType.equals(type)) return INVALID;
 
         if (TYPE_USER.equals(type)) {
             return isAccountId(subject) && isUserRole(role) && token.getClaimAsString(CLAIM_EMAIL) != null

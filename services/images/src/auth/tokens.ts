@@ -1,12 +1,11 @@
-// MediCore's own JWTs in Node (NIT-341; Keycloak's are in keycloak.ts), the same rules as the Spring services (docs/architecture.md §9):
+// MediCore's own JWTs in Node, used only between services (users' tokens come from Keycloak: keycloak.ts), the same rules as the Spring services (docs/architecture.md §9):
 //
 // - services/common JwtSecurityConfig: HS256 only, key = the UTF-8 bytes of JWT_SECRET (not base64-decoded).
 // - Spring Security's JwtValidators.createDefaultWithIssuer("medicore"): the `typ` header is absent or "JWT"
 //   (case-insensitive), `exp` and `nbf` are checked with 60 s clock skew, `iss` must be "medicore". Spring's Jwt
 //   class also requires `exp` to be after `iat` when both are present (found by test/javaContract.test.ts).
-// - MediCoreClaimsValidator: `sub`, `role` and `exp` are required; a user token (typ=user) has a positive account id
-//   as `sub`, a role of PATIENT/DOCTOR/STAFF and an `email`; a service token (typ=service) has role SERVICE and a
-//   service name as `sub`. Anything else is rejected.
+// - MediCoreClaimsValidator: `sub`, `role` and `exp` are required, with typ=service, role SERVICE and a service name as
+//   `sub`. Anything else is rejected, also the user tokens of the old login (typ=user, NIT-1021).
 //
 // jose's compactVerify checks only the signature and algorithm; the claim checks below are written out so that the
 // boundaries are exactly Spring's (jose's own exp check differs by one second at the edge).
@@ -19,7 +18,6 @@ export const USER_ROLES = ['PATIENT', 'DOCTOR', 'STAFF'] as const
 export type UserRole = (typeof USER_ROLES)[number]
 
 const SERVICE_NAME = /^[a-z][a-z0-9-]{0,31}$/
-const LONG_MAX = 9223372036854775807n
 const decoder = new TextDecoder('utf-8', { fatal: true })
 
 export interface UserPrincipal {
@@ -45,13 +43,6 @@ export class InvalidTokenError extends Error {
     super(`Invalid token: ${reason}`)
     this.name = 'InvalidTokenError'
   }
-}
-
-/** Java's Long.parseLong(sub) > 0: optional sign, decimal digits, within the long range. */
-function accountId(subject: string): string | null {
-  if (!/^[+-]?\d{1,19}$/.test(subject)) return null
-  const value = BigInt(subject)
-  return value > 0n && value <= LONG_MAX ? value.toString() : null
 }
 
 /** A claim as Jwt.getClaimAsString reads it: null when absent, otherwise its text. */
@@ -94,10 +85,10 @@ export function checkHeaderAndTimes(header: Record<string, unknown>, claims: Rec
 }
 
 /**
- * Verifies one of MediCore's own tokens the way every Spring service does and returns its principal. Throws InvalidTokenError for a forged,
- * expired, malformed or wrongly shaped token.
+ * Verifies a service token the way every Spring service does and returns its principal. Throws InvalidTokenError for a
+ * forged, expired, malformed or wrongly shaped token, and for a user token.
  */
-export async function verifyToken(token: string, key: Uint8Array, now: Date = new Date()): Promise<Principal> {
+export async function verifyToken(token: string, key: Uint8Array, now: Date = new Date()): Promise<ServicePrincipal> {
   let header: Record<string, unknown>
   let claims: Record<string, unknown>
   try {
@@ -119,26 +110,9 @@ export async function verifyToken(token: string, key: Uint8Array, now: Date = ne
   const role = claimAsString(claims, 'role')
   const type = claimAsString(claims, 'typ')
   if (subject === undefined || role === null) throw new InvalidTokenError('missing claims')
-  if (type === 'user') {
-    const id = accountId(subject)
-    const email = claimAsString(claims, 'email')
-    if (id === null || !(USER_ROLES as readonly string[]).includes(role) || email === null) {
-      throw new InvalidTokenError('user claims')
-    }
-    return {
-      kind: 'user',
-      accountId: id,
-      email,
-      role: role as UserRole,
-      fhirPatientId: claimAsString(claims, 'fhirPatientId'),
-      fhirPractitionerId: claimAsString(claims, 'fhirPractitionerId'),
-    }
-  }
-  if (type === 'service') {
-    if (role !== 'SERVICE' || !SERVICE_NAME.test(subject)) throw new InvalidTokenError('service claims')
-    return { kind: 'service', name: subject }
-  }
-  throw new InvalidTokenError('token type')
+  if (type !== 'service') throw new InvalidTokenError('token type')
+  if (role !== 'SERVICE' || !SERVICE_NAME.test(subject)) throw new InvalidTokenError('service claims')
+  return { kind: 'service', name: subject }
 }
 
 /**

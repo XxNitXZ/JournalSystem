@@ -2,15 +2,9 @@
 # The expected list is the loaded test data (k8s/load-test-data.sh) for 2026-11-12, a day the other tests never write
 # to. If encounters are added to that day by hand, update this list.
 
-POST {{base_url}}/api/auth/login
-{
-  "email": "{{doctor_email}}",
-  "password": "{{doctor_password}}"
-}
-HTTP 200
-
 # 1. "me" is the doctor's own practitioner.
 GET {{base_url}}/api/practitioners
+Authorization: Bearer {{doctor_token}}
 HTTP 200
 [Captures]
 practitioner_id: jsonpath "$[?(@.own == true)].id"
@@ -18,6 +12,7 @@ practitioner_id: jsonpath "$[?(@.own == true)].id"
 # 2. The doctor's patients include the two from the test data. (Not an exact count: every run of
 # import-and-journal.hurl gives this doctor an encounter with a new synthetic patient.)
 GET {{base_url}}/api/search/practitioners/me/patients
+Authorization: Bearer {{doctor_token}}
 HTTP 200
 [Asserts]
 jsonpath "$.practitionerId" == "{{practitioner_id}}"
@@ -26,6 +21,7 @@ jsonpath "$.items[?(@.id == '838e3532-0deb-eb80-3c5e-f5b4c243efaa')].name" == "E
 
 # 3. The doctor's encounters on 2026-11-12, in time order: exactly the expected six, all with these two patients.
 GET {{base_url}}/api/search/practitioners/me/encounters?date=2026-11-12
+Authorization: Bearer {{doctor_token}}
 HTTP 200
 [Asserts]
 jsonpath "$.practitionerId" == "{{practitioner_id}}"
@@ -58,6 +54,7 @@ jsonpath "$.items[5].patient.name" == "Maja Lovisa Jansson"
 
 # The same day by practitioner id gives the same list.
 GET {{base_url}}/api/search/practitioners/{{practitioner_id}}/encounters?date=2026-11-12
+Authorization: Bearer {{doctor_token}}
 HTTP 200
 [Asserts]
 jsonpath "$.items" count == 6
@@ -70,6 +67,7 @@ jsonpath "$.items[5].id" == "12388"
 
 # The day before has none of them.
 GET {{base_url}}/api/search/practitioners/me/encounters?date=2026-11-11
+Authorization: Bearer {{doctor_token}}
 HTTP 200
 [Asserts]
 jsonpath "$.items[?(@.id == '12380')]" not exists

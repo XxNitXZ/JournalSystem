@@ -158,6 +158,7 @@ class KeycloakUsersTest {
         assertThatThrownBy(() -> create(NO_ACCOUNT)).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> users.changeEmail(42, EMAIL)).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> users.deleteForAccount(42)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> users.setPatientLink(42, "syn-1")).isInstanceOf(IllegalStateException.class);
         assertThat(requests()).noneMatch(request -> request.startsWith("DELETE") || request.startsWith("PUT"));
     }
 
@@ -171,6 +172,28 @@ class KeycloakUsersTest {
         assertThatThrownBy(() -> users.changeEmail(42, EMAIL)).isInstanceOf(KeycloakUserExistsException.class);
     }
 
+    /** NIT-1020. Keycloak replaces what is sent as a whole, so everything else must be sent back unchanged. */
+    @Test
+    void setsAndRemovesThePatientLinkAndKeepsTheRest(CapturedOutput output) throws Exception {
+        String stored = """
+                {"id":"kc-42","username":"anna@example.test","email":"anna@example.test","firstName":"Anna","enabled":true,\
+                "attributes":{"account_id":["42"],"other":["x"]%s}}""";
+        answer(BY_ACCOUNT, new Answer(200, "[" + stored.formatted("") + "]"),
+                new Answer(200, "[" + stored.formatted(",\"fhirPatientId\":[\"syn-1\"]") + "]"));
+        answer("GET " + ADMIN + "/users/kc-42", new Answer(200, stored.formatted("")),
+                new Answer(200, stored.formatted(",\"fhirPatientId\":[\"syn-1\"]")));
+        var json = new tools.jackson.databind.ObjectMapper();
+
+        users.setPatientLink(42, "syn-1");
+        assertThat(calls.getLast().request()).isEqualTo("PUT " + ADMIN + "/users/kc-42");
+        assertThat(json.readTree(calls.getLast().body()))
+                .isEqualTo(json.readTree(stored.formatted(",\"fhirPatientId\":[\"syn-1\"]")));
+
+        users.setPatientLink(42, null);
+        assertThat(json.readTree(calls.getLast().body())).isEqualTo(json.readTree(stored.formatted("")));
+        assertThat(output.getAll()).contains("accountId=42").doesNotContain("syn-1");
+    }
+
     @Test
     void anAccountWithoutAKeycloakUserIsLeftAlone() {
         // The search can never touch another account, whatever Keycloak answers.
@@ -178,6 +201,7 @@ class KeycloakUsersTest {
             answer(BY_ACCOUNT, new Answer(200, found));
             users.changeEmail(42, EMAIL);
             users.deleteForAccount(42);
+            users.setPatientLink(42, "syn-1");
         }
         assertThat(requests()).noneMatch(request -> request.startsWith("PUT") || request.startsWith("DELETE"));
     }

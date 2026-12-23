@@ -5,10 +5,9 @@ import java.util.Objects;
 import com.medinexus.medicore.auth.entity.Role;
 
 /**
- * What a user token says about the signed-in account. Every service reads these claims instead of looking the
- * account up (docs/architecture.md, D1).
+ * The signed-in user a test token is made for ({@link TestTokens#userToken}).
  *
- * @param accountId          {@code sub}: the account id ({@code users.id})
+ * @param accountId          the account id ({@code users.id})
  * @param fhirPatientId      logical FHIR Patient id of a linked PATIENT account, or null
  * @param fhirPractitionerId logical FHIR Practitioner id of a linked DOCTOR/STAFF account, or null
  */

@@ -142,7 +142,7 @@ class EncounterControllerTest {
 
     @Test
     void anonymousRequestsAreRejected() throws Exception {
-        // CSRF tokens are gone since NIT-327 (SameSite=Strict token cookie, see JwtCookieAuthenticationIntegrationTest).
+        // No CSRF token is needed: a browser never adds the Bearer token by itself.
         mvc.perform(get("/api/patients/syn-patient-1/encounters")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/patients/me/encounters")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/practitioners")).andExpect(status().isUnauthorized());

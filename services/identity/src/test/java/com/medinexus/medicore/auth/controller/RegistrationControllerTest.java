@@ -3,7 +3,6 @@ package com.medinexus.medicore.auth.controller;
 import static com.medinexus.medicore.common.exception.ApiErrorMatchers.apiError;
 import static com.medinexus.medicore.common.exception.ApiErrorMatchers.genericError;
 import static com.medinexus.medicore.auth.TestAccounts.account;
-import static com.medinexus.medicore.security.jwt.TestTokens.tokenCookie;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -45,18 +44,13 @@ import org.springframework.test.web.servlet.MvcResult;
 import com.medinexus.medicore.auth.dto.UserDto;
 import com.medinexus.medicore.auth.entity.Role;
 import com.medinexus.medicore.auth.repository.UserRepository;
-import com.medinexus.medicore.auth.service.AccountTokenService;
-import com.medinexus.medicore.auth.service.AuthenticationService;
 import com.medinexus.medicore.auth.service.RegistrationService;
 import com.medinexus.medicore.config.SecurityConfig;
 
-@WebMvcTest({RegistrationController.class, AuthenticationController.class})
-@Import({SecurityConfig.class, AccountTokenService.class})
+@WebMvcTest(RegistrationController.class)
+@Import(SecurityConfig.class)
 @ExtendWith(OutputCaptureExtension.class)
 class RegistrationControllerTest {
-
-    @MockitoBean
-    private AuthenticationService authenticationService;
 
     @Autowired
     private MockMvc mockMvc;
@@ -185,9 +179,8 @@ class RegistrationControllerTest {
                 .thenReturn(new UserDto(42L, "new@example.com", Role.PATIENT, "Anna", "Testsson"));
         MvcResult result = mockMvc.perform(register(body(Role.PATIENT))).andExpect(status().isCreated()).andReturn();
 
-        assertThat(tokenCookie(result)).isNull();
+        assertThat(result.getResponse().getCookies()).isEmpty();
         assertThat(result.getRequest().getSession(false)).as("no HTTP session").isNull();
-        verifyNoInteractions(authenticationService);
     }
 
     @Test
@@ -199,14 +192,13 @@ class RegistrationControllerTest {
     }
 
     @Test
-    void aDuplicatePersonnummerIsAConflictWithACodeAndNoCookie() throws Exception {
+    void aDuplicatePersonnummerIsAConflictWithACode() throws Exception {
         when(registrationService.register(any(), any(), any(), any(), any(), any(), any())).thenThrow(
                 new com.medinexus.medicore.auth.service.PersonnummerAlreadyRegisteredException());
         MvcResult result = mockMvc.perform(register(body(Role.PATIENT)))
                 .andExpect(status().isConflict())
                 .andExpect(apiError("PERSONNUMMER_TAKEN")).andReturn();
-        assertThat(tokenCookie(result)).isNull();
-        verifyNoInteractions(authenticationService);
+        assertThat(result.getResponse().getCookies()).isEmpty();
     }
 
     @Test

@@ -21,6 +21,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -51,6 +53,11 @@ import com.medinexus.medicore.security.jwt.UserClaims;
 @Import(SecurityConfig.class)
 class ObservationControllerTest {
 
+    @DynamicPropertySource
+    static void keycloakKeys(DynamicPropertyRegistry registry) {
+        registry.add("medinexus.keycloak.jwk-set-uri", TestTokens::keysUrl);
+    }
+
     private static final String BODY = """
             {"status":"FINAL","code":{"text":"Body weight"},"effectiveDateTime":"2026-11-10T09:00:00+01:00",
              "valueQuantity":{"value":72.5,"unit":"kg","system":"http://unitsofmeasure.org","code":"kg"}}
@@ -67,7 +74,7 @@ class ObservationControllerTest {
     }
 
     private static MockHttpServletRequestBuilder as(Role role, MockHttpServletRequestBuilder request) {
-        return request.cookie(TestTokens.cookieFor(new UserClaims(42L, "user@example.test", role, "Anna", "Testsson",
+        return request.header("Authorization", TestTokens.bearer(new UserClaims(42L, "user@example.test", role, "Anna", "Testsson",
                 role == Role.PATIENT ? "syn-patient-1" : null, null)));
     }
 

@@ -3,7 +3,7 @@ package com.medinexus.medicore.auth.controller;
 import static com.medinexus.medicore.common.exception.ApiErrorMatchers.apiError;
 import static com.medinexus.medicore.common.exception.ApiErrorMatchers.genericError;
 import static com.medinexus.medicore.auth.TestAccounts.account;
-import static com.medinexus.medicore.security.jwt.TestTokens.tokenCookie;
+import static com.medinexus.medicore.oldlogin.OldLoginTestTokens.tokenCookie;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -174,9 +174,9 @@ class AuthenticationControllerTest {
     void anExpiredCookieDoesNotBlockLogin() throws Exception {
         // A stale cookie left in the browser must not turn login into 401.
         stored(Role.PATIENT, "Anna", "Testsson");
-        Cookie expired = new Cookie("medicore_token", com.medinexus.medicore.security.jwt.TestTokens
+        Cookie expired = new Cookie("medicore_token", com.medinexus.medicore.oldlogin.OldLoginTestTokens
                 .tokens(java.time.Instant.now().minusSeconds(3600)).userToken(
-                        new com.medinexus.medicore.security.jwt.UserClaims(42L, "user@example.com", Role.PATIENT,
+                        new com.medinexus.medicore.oldlogin.UserClaims(42L, "user@example.com", Role.PATIENT,
                                 null, null, null, null)));
         mvc.perform(post("/api/auth/login").cookie(expired).contentType(MediaType.APPLICATION_JSON).content(LOGIN))
                 .andExpect(status().isOk());

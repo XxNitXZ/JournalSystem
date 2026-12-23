@@ -10,16 +10,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
-import java.net.CookieManager;
-import java.net.CookiePolicy;
-import java.net.HttpCookie;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -27,26 +26,31 @@ import java.util.concurrent.ThreadLocalRandom;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.mockito.invocation.InvocationOnMock;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+import com.medinexus.medicore.auth.entity.Role;
 import com.medinexus.medicore.clinicalapi.ClinicalClient;
 import com.medinexus.medicore.keycloak.KeycloakUsers;
 import com.medinexus.medicore.patient.validation.Personnummer;
+import com.medinexus.medicore.security.jwt.TestTokens;
+import com.medinexus.medicore.security.jwt.UserClaims;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
  * NIT-331: the whole journal-access flow over real HTTP against the real "identity" schema, with only the Clinical
- * API (C1, C2) mocked. Drives the endpoints the way MediPortal does: register, sign in with the cookie, request,
+ * API (C1, C2) mocked. Drives the endpoints the way MediPortal does: register, request with a token,
  * review, approve, and the patient's next status read. Proves what the mocked unit tests can't: the SQL behind
- * "one open request per account", the conditional approve, the account link, and the token refresh afterwards.
+ * "one open request per account", the conditional approve, the account link, and what Keycloak is told.
  *
  * <p>Needs the Identity database (DB_URL, IDENTITY_DB_PASSWORD); skipped without it. Uses fresh e-mails, personnummer
  * and FHIR ids each run and deletes its rows afterwards, so it can also run against a developer database.
@@ -57,6 +61,11 @@ import tools.jackson.databind.ObjectMapper;
 @EnabledIfEnvironmentVariable(named = "DB_URL", matches = "jdbc:postgresql://(localhost|127\\.0\\.0\\.1):5432/medinexus_test")
 class JournalAccessFlowIntegrationTest {
 
+    @DynamicPropertySource
+    static void keycloakKeys(DynamicPropertyRegistry registry) {
+        registry.add("medinexus.keycloak.jwk-set-uri", TestTokens::keysUrl);
+    }
+
     private static final String PASSWORD = "Flow-Passw0rd";
 
     @LocalServerPort
@@ -65,9 +74,6 @@ class JournalAccessFlowIntegrationTest {
     @Autowired
     private JdbcTemplate jdbc;
 
-    @Autowired
-    private JwtDecoder decoder;
-
     @MockitoBean
     private ClinicalClient clinical;
 
@@ -75,6 +81,8 @@ class JournalAccessFlowIntegrationTest {
     private KeycloakUsers keycloak;
 
     private final ObjectMapper json = new ObjectMapper();
+    /** The record links Keycloak holds, by account id. */
+    private final Map<Long, String> links = new HashMap<>();
     private final List<String> createdEmails = new ArrayList<>();
 
     @AfterEach
@@ -86,25 +94,29 @@ class JournalAccessFlowIntegrationTest {
         }
     }
 
-    /** A browser: its own cookie jar. */
-    private record Browser(HttpClient http, CookieManager cookies) {
-        String token() {
-            return cookies.getCookieStore().getCookies().stream().filter(c -> c.getName().equals("medicore_token"))
-                    .map(HttpCookie::getValue).findFirst().orElse(null);
-        }
+    /** A signed-in user of MediPortal; null for someone who isn't. */
+    private record Person(long id, String email, Role role) {
     }
 
-    private static Browser browser() {
-        CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
-        return new Browser(HttpClient.newBuilder().cookieHandler(cookies).build(), cookies);
+    /** What Keycloak would put in this person's next token: the link comes from the last setPatientLink call. */
+    private String token(Person person) {
+        return TestTokens.bearer(new UserClaims(person.id(), person.email(), person.role(), "Flow", "Person",
+                links.get(person.id()), null));
     }
 
-    private HttpResponse<String> send(Browser browser, String method, String path, String body) throws Exception {
+    private HttpResponse<String> send(Person person, String method, String path, String body) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path));
+        if (person != null) request.header("Authorization", token(person));
         if (body != null) request.header("Content-Type", "application/json");
         request.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
                 : HttpRequest.BodyPublishers.ofString(body));
-        return browser.http().send(request.build(), HttpResponse.BodyHandlers.ofString());
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
+    private Object remember(InvocationOnMock call) {
+        return links.put(call.getArgument(0), call.getArgument(1));
     }
 
     private JsonNode read(HttpResponse<String> response) {
@@ -124,9 +136,9 @@ class JournalAccessFlowIntegrationTest {
         }
     }
 
-    private HttpResponse<String> register(Browser browser, String email, String familyName, String personnummer)
+    private HttpResponse<String> register(String email, String familyName, String personnummer)
             throws Exception {
-        return send(browser, "POST", "/api/auth/register", """
+        return send(null, "POST", "/api/auth/register", """
                 {"email":"%s","password":"%s","givenName":"Flow","familyName":"%s","personnummer":"%s"}
                 """.formatted(email, PASSWORD, familyName, personnummer));
     }
@@ -140,36 +152,31 @@ class JournalAccessFlowIntegrationTest {
         doThrow(new ResourceAccessException("timeout")).doNothing().when(keycloak)
                 .create(anyLong(), eq(email), any(), any(), any(), any(), any());
 
-        assertThat(register(browser(), email, "Testsson", personnummer).statusCode()).isEqualTo(503);
+        assertThat(register(email, "Testsson", personnummer).statusCode()).isEqualTo(503);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM users WHERE email = ?", Integer.class, email)).isZero();
         verify(keycloak).deleteForAccount(anyLong());
 
         // The same person can simply try again.
-        assertThat(register(browser(), email, "Testsson", personnummer).statusCode()).isEqualTo(201);
+        assertThat(register(email, "Testsson", personnummer).statusCode()).isEqualTo(201);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM users WHERE email = ?", Integer.class, email)).isEqualTo(1);
         verify(keycloak, times(1)).deleteForAccount(anyLong());
     }
 
-    private Browser registerAndSignIn(String role, String personnummer) throws Exception {
-        String email = role.toLowerCase() + "-" + UUID.randomUUID() + "@example.test";
+    private Person registerAndSignIn(Role role, String personnummer) throws Exception {
+        String email = role.name().toLowerCase() + "-" + UUID.randomUUID() + "@example.test";
         createdEmails.add(email);
-        Browser browser = browser();
-        assertThat(register(browser, email, role, personnummer).statusCode()).as("register " + role).isEqualTo(201);
+        assertThat(register(email, role.name(), personnummer).statusCode()).as("register " + role).isEqualTo(201);
         // Only patients can register themselves, so a clinician's role is set directly.
-        if (!role.equals("PATIENT")) jdbc.update("UPDATE users SET role = ? WHERE email = ?", role, email);
-        HttpResponse<String> login = send(browser, "POST", "/api/auth/login",
-                "{\"email\":\"%s\",\"password\":\"%s\"}".formatted(email, PASSWORD));
-        assertThat(login.statusCode()).isEqualTo(200);
-        assertThat(browser.token()).isNotNull();
-        return browser;
+        if (role != Role.PATIENT) jdbc.update("UPDATE users SET role = ? WHERE email = ?", role.name(), email);
+        return new Person(jdbc.queryForObject("SELECT id FROM users WHERE email = ?", Long.class, email), email, role);
     }
 
     @Test
     void aPatientRequestsADoctorApprovesAndThePatientGetsAccessWithoutSigningInAgain() throws Exception {
         String personnummer = freshPersonnummer();
         String fhirId = "flow-" + UUID.randomUUID().toString().substring(0, 8);
-        Browser patient = registerAndSignIn("PATIENT", personnummer);
-        Browser doctor = registerAndSignIn("DOCTOR", freshPersonnummer());
+        Person patient = registerAndSignIn(Role.PATIENT, personnummer);
+        Person doctor = registerAndSignIn(Role.DOCTOR, freshPersonnummer());
 
         // 1. No request yet.
         assertThat(read(send(patient, "GET", "/api/journal-access/me", null)).get("status").asString())
@@ -213,8 +220,19 @@ class JournalAccessFlowIntegrationTest {
         JsonNode detail = read(send(doctor, "GET", "/api/journal-access-requests/" + requestId, null));
         assertThat(detail.get("recordStatus").asString()).isEqualTo("AVAILABLE");
         assertThat(detail.get("personnummerMatches").asBoolean()).isTrue();
-        HttpResponse<String> approved = send(doctor, "POST",
-                "/api/journal-access-requests/" + requestId + "/approve", null);
+        // While Keycloak doesn't answer, nothing is approved, and a possible half-made change is undone.
+        doThrow(new ResourceAccessException("timeout")).doAnswer(this::remember).when(keycloak)
+                .setPatientLink(patientId, fhirId);
+        String approve = "/api/journal-access-requests/" + requestId + "/approve";
+        assertThat(send(doctor, "POST", approve, null).statusCode()).isEqualTo(503);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM users WHERE id = ? AND fhir_patient_id IS NULL",
+                Integer.class, patientId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM journal_access_requests WHERE id = ?", String.class,
+                requestId)).isEqualTo("PENDING");
+        verify(keycloak).setPatientLink(patientId, null);
+        assertThat(links).isEmpty();
+
+        HttpResponse<String> approved = send(doctor, "POST", approve, null);
         assertThat(approved.statusCode()).isEqualTo(200);
         assertThat(read(approved).get("status").asString()).isEqualTo("APPROVED");
 
@@ -226,21 +244,20 @@ class JournalAccessFlowIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT fhir_patient_id FROM users WHERE id = ?", String.class, patientId))
                 .isEqualTo(fhirId);
 
-        // 6. The patient's old cookie has no FHIR id; the next status read says APPROVED and renews the cookie
-        //    with the fhirPatientId claim, so their own record opens without signing in again (NIT-327).
-        assertThat(decoder.decode(patient.token()).hasClaim("fhirPatientId")).isFalse();
+        // 6. Keycloak got the link, so the patient's next token opens their own record without a new login (NIT-1020).
+        verify(keycloak, times(2)).setPatientLink(patientId, fhirId); // the failed attempt and this one
+        assertThat(links).containsEntry(patientId, fhirId);
         assertThat(read(send(patient, "GET", "/api/journal-access/me", null)).get("status").asString())
                 .isEqualTo("APPROVED");
-        assertThat(decoder.decode(patient.token()).getClaimAsString("fhirPatientId")).isEqualTo(fhirId);
     }
 
     @Test
     void aRecordLinkedToAnotherAccountIsNeverOfferedAgain() throws Exception {
         String personnummer = freshPersonnummer();
         String fhirId = "flow-" + UUID.randomUUID().toString().substring(0, 8);
-        Browser patient = registerAndSignIn("PATIENT", personnummer);
+        Person patient = registerAndSignIn(Role.PATIENT, personnummer);
         // Another account already owns this FHIR Patient.
-        registerAndSignIn("PATIENT", freshPersonnummer());
+        registerAndSignIn(Role.PATIENT, freshPersonnummer());
         String otherEmail = createdEmails.get(createdEmails.size() - 1);
         jdbc.update("UPDATE users SET fhir_patient_id = ? WHERE email = ?", fhirId, otherEmail);
 

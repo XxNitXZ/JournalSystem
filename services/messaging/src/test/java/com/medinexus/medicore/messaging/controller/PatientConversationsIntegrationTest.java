@@ -17,6 +17,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -31,6 +33,7 @@ import com.medinexus.medicore.auth.entity.Role;
 import com.medinexus.medicore.identityapi.FakeIdentity;
 import com.medinexus.medicore.identityapi.IdentityClient;
 import com.medinexus.medicore.messaging.repository.MessageRepository;
+import com.medinexus.medicore.security.jwt.TestTokens;
 
 @SpringBootTest
 @Transactional
@@ -38,6 +41,11 @@ import com.medinexus.medicore.messaging.repository.MessageRepository;
 // Never against medinexus_db or any other database: only the local test database (NIT-334).
 @EnabledIfEnvironmentVariable(named = "DB_URL", matches = "jdbc:postgresql://(localhost|127\\.0\\.0\\.1):5432/medinexus_test")
 class PatientConversationsIntegrationTest {
+
+    @DynamicPropertySource
+    static void keycloakKeys(DynamicPropertyRegistry registry) {
+        registry.add("medinexus.keycloak.jwk-set-uri", TestTokens::keysUrl);
+    }
     @Autowired private WebApplicationContext context;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private MessageRepository messages;

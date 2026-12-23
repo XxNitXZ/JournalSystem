@@ -125,8 +125,8 @@ try {
   const patient = await searchablePatient()
   registration = await registerRunPatient(accounts.doctor.id, patient.id)
   const api = client(BASE)
-  await api.call('POST', '/api/auth/login', { email: accounts.doctor.email, password })
-  const seeded = await upload(BASE, api.token, { file: png(48, 32), patientId: patient.id })
+  await api.login(accounts.doctor.email, password)
+  const seeded = await upload(BASE, api, { file: png(48, 32), patientId: patient.id })
   check('DOCTOR uploads one image for the run patient through the API -> 201', seeded.status === 201, `status=${seeded.status}`)
   if (seeded.json?.id) created.push(seeded.json.id)
   browser = await launch()
@@ -189,12 +189,12 @@ try {
   await doctor.getByText('The annotated copy was saved. The original image is unchanged.').waitFor({ timeout: 30000 })
   check('DOCTOR: draws on the image in the editor and saves an annotated copy', !(await editor.isVisible()))
 
-  const images = await listAll(BASE, api.token, patient.id)
+  const images = await listAll(BASE, api, patient.id)
   const copy = images?.find((image) => image.originalId === originalId)
   if (copy) created.push(copy.id)
   check('the original and its annotated copy are both listed', Boolean(copy && images.some((i) => i.id === originalId && i.originalId === null)),
     `listed=${images?.length}`)
-  const [o, c] = [await get(BASE, `/api/images/${originalId}`, api.token), copy ? await get(BASE, `/api/images/${copy.id}`, api.token) : null]
+  const [o, c] = [await get(BASE, `/api/images/${originalId}`, api), copy ? await get(BASE, `/api/images/${copy.id}`, api) : null]
   check('the original downloads with the uploaded bytes unchanged; the copy is a different PNG',
     o.status === 200 && o.body.equals(uploaded) && c?.status === 200 && !c.body.equals(uploaded), `status=${o.status}/${c?.status}`)
 

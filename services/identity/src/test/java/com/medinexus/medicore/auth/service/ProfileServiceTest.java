@@ -85,6 +85,13 @@ class ProfileServiceTest {
     }
 
     @Test
+    void theSignedInAccountIsReadFreshAndEmptyOnceDeleted() {
+        assertThat(service.signedIn(principal)).hasValueSatisfying(
+                stored -> assertThat(stored.id()).isEqualTo(principal.id()));
+        assertThat(service.signedIn(new UserDto(99L, "deleted@example.test", Role.PATIENT))).isEmpty();
+    }
+
+    @Test
     void theProfileShowsTheOwnAccountIncludingTheReadOnlyIdentity() {
         assertThat(service.profile(principal)).isEqualTo(new AccountProfileDto("Anna", "Testsson", "200412201971",
                 "anna@example.test", "+46701234567", Role.PATIENT));
@@ -94,13 +101,12 @@ class ProfileServiceTest {
     void thePhoneNumberCanBeAddedChangedAndRemovedWithoutARecentLogin() {
         var changed = service.updateContact(principal, update("phoneNumber", " 070-123 45 67 "), null);
         verify(repository).updatePhoneNumber(7L, "0701234567");
-        assertThat(changed.profile().phoneNumber()).isEqualTo("0701234567");
-        assertThat(changed.principal()).isEqualTo(principal);
+        assertThat(changed.phoneNumber()).isEqualTo("0701234567");
 
-        assertThat(service.updateContact(principal, update("phoneNumber", "+44 (20) 7946 0958"), null).profile().phoneNumber())
+        assertThat(service.updateContact(principal, update("phoneNumber", "+44 (20) 7946 0958"), null).phoneNumber())
                 .isEqualTo("+442079460958");
-        assertThat(service.updateContact(principal, update("phoneNumber", null), null).profile().phoneNumber()).isNull();
-        assertThat(service.updateContact(principal, update("phoneNumber", "  "), null).profile().phoneNumber()).isNull();
+        assertThat(service.updateContact(principal, update("phoneNumber", null), null).phoneNumber()).isNull();
+        assertThat(service.updateContact(principal, update("phoneNumber", "  "), null).phoneNumber()).isNull();
         verify(repository, org.mockito.Mockito.times(2)).updatePhoneNumber(7L, null);
         verify(repository, never()).updateEmail(anyLong(), anyString());
     }
@@ -111,10 +117,8 @@ class ProfileServiceTest {
         var order = org.mockito.Mockito.inOrder(repository, keycloak);
         order.verify(repository).updateEmail(7L, "anna.new@example.test");
         order.verify(keycloak).changeEmail(7L, "anna.new@example.test");
-        assertThat(changed.profile().email()).isEqualTo("anna.new@example.test");
+        assertThat(changed.email()).isEqualTo("anna.new@example.test");
         // Same account ID, role and names; only the e-mail differs.
-        assertThat(changed.principal()).isEqualTo(new UserDto(7L, "anna.new@example.test", Role.PATIENT, "Anna",
-                "Testsson"));
         assertThat(output.getAll()).contains("Account e-mail changed: accountId=7").doesNotContain("anna.new@example.test");
     }
 

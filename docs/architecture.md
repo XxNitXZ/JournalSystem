@@ -39,16 +39,15 @@ Shared code (JWT verification, error DTO, FHIR client config) goes in the `commo
 
 ## 2. Endpoints
 
-All paths are unchanged from Lab 1. MediPortal calls every path in this table today, except `/v3/api-docs`,
-`/swagger-ui` and the old `/api/auth/login` and `/api/auth/logout` (NIT-1001; removed in NIT-1021).
+All paths are unchanged from Lab 1, except those marked removed. MediPortal calls every other path in this table today, except
+`/v3/api-docs` and `/swagger-ui`.
 
 ### Identity
 
 | Method | Path | Roles | Lab 1 controller |
 |---|---|---|---|
 | POST | `/api/auth/register` | public | `RegistrationController`; always a PATIENT, with a Keycloak user (NIT-1002) |
-| POST | `/api/auth/login` | public | `AuthenticationController` |
-| POST | `/api/auth/logout` | authenticated | Spring Security logout filter (`SecurityConfig`) |
+| POST | `/api/auth/login`, `/api/auth/logout` | public | **removed** in NIT-1021: login and logout are at Keycloak (§9) |
 | GET | `/api/auth/me` | authenticated | `AuthenticationController` |
 | GET | `/api/auth/csrf` | public | `AuthenticationController`, **removed**: unused since JWT auth (NIT-327), deleted from Identity with MediPortal's last call (NIT-338) |
 | GET, PATCH | `/api/auth/profile` | authenticated | `ProfileController` |
@@ -301,7 +300,7 @@ Plain Vite proxy keys match by string prefix, so `/api/journal-access` would als
 `apiProxy.ts` therefore uses regular-expression keys that match **whole segments**, like the Ingress:
 `/api/journal-access` and `/api/journal-access-requests` are separate rules, `/api/patientsx` matches nothing, and
 `/internal/**`, `/actuator/**` and every other unknown path are never forwarded. `tests/api-routing.test.ts` checks
-every path MediPortal calls and runs a real Vite dev server against four fake services (routing, cookies both ways, a
+every path MediPortal calls and runs a real Vite dev server against four fake services (routing, headers both ways, a
 multipart upload). The targets can be changed without touching code with `MEDIPORTAL_IDENTITY_URL`,
 `MEDIPORTAL_CLINICAL_URL`, `MEDIPORTAL_MESSAGING_URL` and `MEDIPORTAL_IMAGES_URL` (read only by `vite.config.ts`,
 never built into the bundle).
@@ -326,16 +325,14 @@ never reaches the shared KTH server.
 
 ## 9. Authentication (JWT)
 
-Every service accepts two kinds of user token while the login moves to Keycloak (Lab 3):
+Every service accepts two kinds of token, both only as `Authorization: Bearer`. Cookies are never read.
 
-| | Keycloak's token (US-04.01) | MediCore's own token (Lab 2) |
+| | User token | Service token |
 |---|---|---|
-| Used by | MediPortal (NIT-1001) | the API tests' login until NIT-1021, and service calls until NIT-1005 |
-| Sent as | `Authorization: Bearer` | cookie `medicore_token`; service tokens as `Authorization: Bearer` |
+| For | people, through MediPortal (NIT-1001) | calls from one service to another, until NIT-1005 |
+| Made by | Keycloak | the calling service |
 | Signed with | RS256, Keycloak's private key | HS256, the shared `JWT_SECRET` |
 | Issuer | `http://localhost/auth/realms/medicore` | `medicore` |
-
-With both a Bearer header and the cookie, every service uses the header.
 
 ### Keycloak tokens (NIT-981, NIT-984, NIT-985, NIT-1019)
 
@@ -351,16 +348,15 @@ With both a Bearer header and the cookie, every service uses the header.
 | `realm_access.roles` | the role | exactly one of `PATIENT`, `DOCTOR`, `STAFF` |
 | `typ` | – | must be `Bearer` (not an ID token) |
 | `email` | the principal's e-mail | required |
-| `given_name`, `family_name`, `fhirPatientId`, `fhirPractitionerId` | the same as in MediCore's own token | may be absent |
+| `given_name`, `family_name`, `fhirPatientId`, `fhirPractitionerId` | the name and the linked FHIR ids | may be absent |
 
-Anything missing or wrong gives **401**. After that the token is treated like MediCore's own: the role rules, principals
-and controllers are the same.
+Anything missing or wrong gives **401**. After that the role rules apply: a valid token with the wrong role gives **403**.
 
 | Service | Code |
 |---|---|
 | Identity, Clinical, Messaging | `services/common`, `security.jwt`: `IssuerRoutingJwtDecoder`, `KeycloakClaimsConverter` (translates the claims once, after verification) |
 | Images | `src/auth/keycloak.ts` |
-| Search | `security.KeycloakTokens`, `security.KeycloakKeys`, `security.BearerFirstMechanism` |
+| Search | `security.KeycloakTokens`, `security.KeycloakKeys` |
 
 **Settings.** `KEYCLOAK_ISSUER` (compared as text) and `KEYCLOAK_JWKS_URL` (where the public keys are fetched). In the
 cluster they differ, see [kubernetes.md §13](kubernetes.md). Without them a service uses `http://localhost/auth/...`,
@@ -369,10 +365,6 @@ the cluster's Keycloak seen from this computer. Neither is secret.
 **The public keys** are fetched when the first Keycloak token arrives, so a service starts without Keycloak. They are
 kept for 5 minutes, and fetched again earlier for an unknown key id. If Keycloak is down, the last keys stay usable for up
 to 4 hours; a service that has none yet answers 401 and logs a warning.
-
-**No cookie for Keycloak users.** Identity renews the login cookie on `GET /api/auth/me`, `GET /api/journal-access/me`
-and a profile change, but only for someone who signed in with that cookie. Otherwise a Keycloak user would have a second
-login that signing out of Keycloak doesn't end.
 
 ### Login, registration and account changes (US-03.02: NIT-1001, NIT-1002)
 
@@ -411,75 +403,38 @@ before that works until it expires, at most 5 minutes.
 **Identity's own login at Keycloak** (`keycloak/KeycloakUsers.java`) is the client `identity` with a secret. It may
 manage the realm's users, not its settings.
 
-**Not done yet:** a journal approval doesn't reach Keycloak, so a patient who signs in there gets no `fhirPatientId` and
-can't open the journal (NIT-1020). Accounts from before Keycloak have no Keycloak user, and the old login and its
-password hashes still exist (NIT-1021). Until then a password changed in Keycloak doesn't change the old login's.
+**Journal approval (NIT-1020).** Clinical and Images give a patient access by the `fhirPatientId` in the token. When a doctor
+approves, `JournalAccessService` saves the link in MediCore and then on the Keycloak user, and commits last. If Keycloak
+fails nothing is saved (503 or 502) and the doctor can try again; if the transaction is rolled back the Keycloak user
+gets its old link back. The patient's current token still lacks the link, so Clinical answers 404 `RECORD_NOT_LINKED`.
+MediPortal (`recordLink.ts`) then asks Identity whether access is approved, fetches a new token from Keycloak and tries
+once more, without a new login. A clinician's `fhirPractitionerId` is set by an operator, in MediCore and in Keycloak
+([kubernetes.md §13](kubernetes.md)).
 
-### MediCore's own tokens (JWT cookie and service tokens)
+**Accounts from before Keycloak (NIT-1021)** get a Keycloak user with `k8s/move-accounts-to-keycloak.mjs`. The account keeps
+its id, so its journal and messages stay with it. The password is not moved but chosen again: Identity's migration
+`V2__drop_password_hash.sql` deleted the stored hashes. An account without a Keycloak user still exists but can't sign in.
 
-The cookie is only used by the API tests now; MediPortal signs in through Keycloak (above).
+### Service tokens
 
+`JwtTokenService.serviceToken("clinical")` signs a 60-second token with `iss=medicore`, `typ=service`, `role=SERVICE` and
+`sub=<service name>`. It is sent to `/internal/**`, which accepts **only** `ROLE_SERVICE`: user tokens get 403 there, and
+service tokens get 403 on every user endpoint. `MediCoreClaimsValidator` refuses everything else signed with this key, so a
+token of the old login (`typ=user`) gives 401 even with a correct signature.
 
-Implemented in the monolith first (NIT-327), in the self-contained package `com.medinexus.medicore.security.jwt`,
-which NIT-788 moved into the shared `services/common` module, so every Spring service verifies tokens the same way. Node
-and Quarkus verify the same HS256 tokens with `jose` and `smallrye-jwt`. Search (EPIC-05) sets smallrye-jwt's rules in
-code (`security.JwtVerification`, because the JWT Dev Service would otherwise replace the secret in dev/test) and checks
-the claim shape in `security.MediCoreClaimsCheck`.
+**Code.** `security.jwt` in `services/common`; Images has the same rules in `src/auth/tokens.ts` and Search in
+`security.JwtVerification` (in code, because the JWT Dev Service would otherwise replace the secret in dev/test) and
+`security.MediCoreClaimsCheck`.
 
-**How it works**
+**Key.** One HS256 secret, `JWT_SECRET` (at least 32 bytes), shared by all services through a Kubernetes Secret. Startup
+fails without it. It is never logged (`JwtProperties.toString()` hides it). Tests use a fixed test-only key. Any service
+that holds the key could sign a token as any other service; NIT-1005 moves these tokens to Keycloak too.
 
-1. `POST /api/auth/login` checks the password, then signs a JWT and sets it as the cookie `medicore_token`
-   (`HttpOnly`, `SameSite=Strict`, `Path=/`, `Max-Age=1800`; `Secure` when `JWT_COOKIE_SECURE=true`). There is no
-   HTTP session and no `JSESSIONID`.
-2. On every request, Spring Security's OAuth2 resource server reads the token from the cookie, or from an
-   `Authorization: Bearer` header for service calls. It checks the signature, expiry (60 s clock skew), issuer
-   and claim shape, then turns the claims into the same `UserDto` principal the controllers used before. Any
-   failure gives **401**.
-3. `GET /api/auth/me`, `GET /api/journal-access/me` and a profile e-mail change **re-issue** the cookie from the
-   account as stored now. The 30 minutes therefore slide while MediPortal is in use, and new claims, such as a
-   `fhirPatientId` after journal access is approved, take effect without signing in again.
-4. `POST /api/auth/logout` overwrites the cookie with an expired one.
+**Logout can't revoke a token.** Nothing on the servers remembers a token, so one that was copied before logout or before a
+password change works until it expires, at most 5 minutes (plus 60 seconds of clock skew).
 
-**User token claims**
-
-| Claim | Example | Notes |
-|---|---|---|
-| `iss` | `medicore` | required on every token |
-| `sub` | `42` | account id (`identity.users.id`) |
-| `typ` | `user` | `user` or `service` |
-| `role` | `PATIENT` | `PATIENT`, `DOCTOR`, `STAFF` (`SERVICE` for service tokens) |
-| `email`, `givenName`, `familyName` | | for the principal; names may be absent |
-| `fhirPatientId` / `fhirPractitionerId` | `syn-patient-1` | only if the account is linked (D1) |
-| `iat`, `exp` | | 30 minutes apart |
-
-Never in a token: password hash, personnummer, phone number, clinical data. The payload is signed, not encrypted:
-anyone holding the cookie can read it. `HttpOnly` keeps it away from page scripts.
-
-**Service tokens.** `JwtTokenService.serviceToken("clinical")` signs a 60-second token with `typ=service`,
-`role=SERVICE` and `sub=<service name>`. It is sent as `Authorization: Bearer …` to `/internal/**`, which accepts
-**only** `ROLE_SERVICE`. User tokens get 403 there, and service tokens get 403 on every user endpoint.
-
-**Key.** One HS256 secret, `JWT_SECRET` (at least 32 bytes), shared by all services through a Kubernetes Secret
-(EPIC-03). Startup fails without it. The secret is never logged (`JwtProperties.toString()` hides it). Tests use a
-fixed test-only key in `services/monolith/src/test/resources/config/application.properties`.
-
-**CSRF.** No CSRF tokens. The browser never sends a `SameSite=Strict` cookie on a request started by another site,
-and behind the Ingress (and the Vite proxy in dev, §8) the frontend and the API share one origin. MediPortal sends no
-cookie and no CSRF token, and Identity's old `GET /api/auth/csrf` no-op was removed in NIT-338 (the monolith keeps its copy).
-
-**Trade-offs (accepted for Lab 2)**
-
-- **Logout can't revoke a token.** Logout removes the cookie from that browser, but nothing on the server remembers
-  the token. A token copied before logout keeps working until it expires, at most 30 minutes. The same applies
-  after a password change. Covered by `JwtCookieAuthenticationIntegrationTest.aCopiedTokenStaysValidUntilItExpires…`.
-  The Lab 1 session could be invalidated; a stateless token can't without a server-side blocklist, which would
-  bring back the shared state we removed. Keycloak's access tokens in Lab 3 behave the same way.
-- **One shared key.** With HS256, any service that holds the key could also sign a user token. RS256 (Identity
-  signs with a private key, the others verify with the public key) avoids that, but services would then need
-  another way to get service tokens. Lab 3 moves signing to Keycloak (RS256), and the verification code barely
-  changes.
-- **A changed role or deleted account** is noticed on the next `GET /api/auth/me`, which re-reads the database and
-  returns 401 for a deleted account. Other endpoints trust the token until it expires.
+**History.** In Lab 2 Identity checked the password itself and set the token in an `HttpOnly` cookie (NIT-327). The retired
+monolith still does, with its own copy of that code (`com.medinexus.medicore.oldlogin`).
 
 ## 10. Error format and timeouts
 
@@ -537,7 +492,7 @@ infrastructure/  docs/
 
 | Package | Contents |
 |---|---|
-| `security.jwt` | JWT signing and verification, cookie, service tokens ([§9](#9-authentication-jwt)) |
+| `security.jwt` | JWT verification, service tokens ([§9](#9-authentication-jwt)) |
 | `common.exception` | `ApiError`, `GlobalExceptionHandler` ([§10](#10-error-format-and-timeouts)) |
 | `common.http` | `ServiceClients` |
 | `auth.entity.Role`, `auth.dto.UserDto` | the principal every service gets from the token (D1) |
@@ -778,8 +733,7 @@ database answers). OpenAPI: `/openapi.json`, UI at `/docs`.
 
 **Request flow** (cheapest and safest check first; nothing is stored unless every step passes):
 
-1. `onRequest` hook, before the body is read: token from `Authorization: Bearer` first, else the first non-blank
-   `medicore_token` cookie (as `CookieBearerTokenResolver`); no or invalid token **401**, a service token or PATIENT
+1. `onRequest` hook, before the body is read: token from `Authorization: Bearer`, never from a cookie; no or invalid token **401**, a service token or PATIENT
    **403**. A request must arrive within 120 s, so slow uploads cannot hold the upload slots.
 2. Multipart form with hard limits (one file of at most 10 MiB, one field, no other parts): too large **413**
    `FILE_TOO_LARGE` (the stream stops at the limit), anything unexpected **400**, not multipart **415**. At most

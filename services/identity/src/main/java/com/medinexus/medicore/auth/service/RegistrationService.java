@@ -8,7 +8,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -29,13 +28,10 @@ public class RegistrationService {
     private static final ZoneId SWEDEN = ZoneId.of("Europe/Stockholm");
 
     private final UserRepository userRepository;
-    private final PasswordEncoder passwordEncoder;
     private final KeycloakUsers keycloakUsers;
 
-    public RegistrationService(UserRepository userRepository, PasswordEncoder passwordEncoder,
-            KeycloakUsers keycloakUsers) {
+    public RegistrationService(UserRepository userRepository, KeycloakUsers keycloakUsers) {
         this.userRepository = userRepository;
-        this.passwordEncoder = passwordEncoder;
         this.keycloakUsers = keycloakUsers;
     }
 
@@ -67,7 +63,7 @@ public class RegistrationService {
     public UserDto register(String email, String password, Role role, String givenName, String familyName,
             String personnummer, String phoneNumber) {
         String normalizedEmail = AccountCredentials.email(email);
-        // BCrypt supports at most 72 UTF-8 bytes. Do not trim or truncate passwords.
+        // Only passed on to Keycloak; MediCore never stores it.
         if (!AccountCredentials.isAcceptablePassword(password)) {
             throw new IllegalArgumentException("Password must be nonblank and at most 72 UTF-8 bytes");
         }
@@ -90,7 +86,6 @@ public class RegistrationService {
 
         User user = new User();
         user.setEmail(normalizedEmail);
-        user.setPasswordHash(passwordEncoder.encode(password));
         user.setRole(role);
         user.setGivenName(validGivenName);
         user.setFamilyName(validFamilyName);

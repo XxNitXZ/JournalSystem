@@ -9,7 +9,8 @@ import { annotationId } from '../src/images/imageRoutes.ts'
 import { executable, flipByte, jpeg, png, pngOfSize } from './helpers/images.ts'
 import { MAX_IMAGE_BYTES, multipart, testApp } from './helpers/fakes.ts'
 import type { Part, TestApp } from './helpers/fakes.ts'
-import { OTHER_SECRET, serviceClaims, sign, userClaims, userToken } from './helpers/tokens.ts'
+import { expiredToken, forgedToken, keycloakToken } from './helpers/keycloak.ts'
+import { serviceClaims, sign } from './helpers/tokens.ts'
 
 const ORIGINAL = '11111111-1111-4111-8111-111111111111' // a JPEG of pat-1, uploaded by STAFF
 const PNG_ORIGINAL = '22222222-2222-4222-8222-222222222222' // a PNG of synthetic-patient-1
@@ -26,7 +27,7 @@ let t: TestApp
 let doctor: string
 beforeEach(async () => {
   t = await testApp()
-  doctor = await userToken('DOCTOR')
+  doctor = await keycloakToken('DOCTOR')
   t.images.add({ id: ORIGINAL, patientId: 'pat-1', originalId: null, contentType: 'image/jpeg', data: ORIGINAL_BYTES, createdBy: '102' },
     '2026-05-01T09:00:00.000000Z')
   t.images.add({ id: PNG_ORIGINAL, patientId: 'synthetic-patient-1', originalId: null, contentType: 'image/png', data: PNG_ORIGINAL_BYTES,
@@ -48,7 +49,7 @@ interface Options {
 function annotate(id: string, form: { payload: Buffer; headers: Record<string, string> }, options: Options = {}) {
   const headers: Record<string, string | string[]> = { ...form.headers, ...options.headers }
   const token = options.token === undefined ? doctor : options.token
-  if (token !== null) headers.cookie = `medicore_token=${token}`
+  if (token !== null) headers.authorization = `Bearer ${token}`
   if (options.key !== undefined) headers['idempotency-key'] = options.key
   return t.app.inject({ method: 'POST', url: `/api/images/${id}/annotated`, payload: form.payload, headers })
 }
@@ -115,7 +116,7 @@ describe('a DOCTOR annotates an original image', () => {
     let cursor: string | null = null
     do {
       const query: string = `/api/images?patientId=pat-1&limit=1${cursor ? `&cursor=${cursor}` : ''}`
-      const page = await t.app.inject({ url: query, headers: { cookie: `medicore_token=${doctor}` } })
+      const page = await t.app.inject({ url: query, headers: { authorization: `Bearer ${doctor}` } })
       assert.equal(page.statusCode, 200)
       const body = page.json<{ images: { id: string; originalId: string | null }[]; nextCursor: string | null }>()
       seen.push(...body.images)
@@ -123,7 +124,7 @@ describe('a DOCTOR annotates an original image', () => {
     } while (cursor !== null)
     assert.deepEqual(seen.map((image) => [image.id, image.originalId]),
       [[created.id, ORIGINAL], [COPY, ORIGINAL], [ORIGINAL, null]], 'newest first, copies beside the original')
-    const bytes = await t.app.inject({ url: `/api/images/${created.id}`, headers: { cookie: `medicore_token=${doctor}` } })
+    const bytes = await t.app.inject({ url: `/api/images/${created.id}`, headers: { authorization: `Bearer ${doctor}` } })
     assert.equal(bytes.statusCode, 200)
     assert.equal(bytes.headers['content-type'], 'image/png')
     assert.equal(sha256(bytes.rawPayload), sha256(file))
@@ -131,11 +132,11 @@ describe('a DOCTOR annotates an original image', () => {
 
   test('STAFF and the PATIENT of the record may read the copy; a PATIENT of another record may not', async () => {
     const created = (await annotate(ORIGINAL, fileForm(png()))).json<{ id: string }>()
-    const read = async (token: string) => (await t.app.inject({ url: `/api/images/${created.id}`, headers: { cookie: `medicore_token=${token}` } })).statusCode
-    assert.equal(await read(await userToken('STAFF')), 200)
-    assert.equal(await read(await userToken('PATIENT', { fhirPatientId: 'pat-1' })), 200)
-    assert.equal(await read(await userToken('PATIENT', { fhirPatientId: 'synthetic-patient-1' })), 403)
-    assert.equal(await read(await userToken('PATIENT')), 403)
+    const read = async (token: string) => (await t.app.inject({ url: `/api/images/${created.id}`, headers: { authorization: `Bearer ${token}` } })).statusCode
+    assert.equal(await read(await keycloakToken('STAFF')), 200)
+    assert.equal(await read(await keycloakToken('PATIENT', { fhirPatientId: 'pat-1' })), 200)
+    assert.equal(await read(await keycloakToken('PATIENT', { fhirPatientId: 'synthetic-patient-1' })), 403)
+    assert.equal(await read(await keycloakToken('PATIENT')), 403)
   })
 
   test('one original may be annotated many times: separate submissions are separate copies', async () => {
@@ -184,7 +185,7 @@ describe('retries (Idempotency-Key)', () => {
 
   test('a key is scoped to the DOCTOR and the original: elsewhere it is a new copy', async () => {
     const file = png()
-    const otherDoctor = await userToken('DOCTOR', { sub: '777' })
+    const otherDoctor = await keycloakToken('DOCTOR', { account_id: '777' })
     const results = [
       await annotate(ORIGINAL, fileForm(file), { key: KEY }),
       await annotate(PNG_ORIGINAL, fileForm(file), { key: KEY }),
@@ -222,9 +223,8 @@ describe('retries (Idempotency-Key)', () => {
 
 describe('only a DOCTOR: checked before the body is read, nothing stored', () => {
   test('no token, expired, forged or malformed: 401', async () => {
-    const now = new Date()
-    const expired = await sign(userClaims('DOCTOR', {}, new Date(now.getTime() - 2 * 3600_000)))
-    const forged = await userToken('DOCTOR', {}, { key: OTHER_SECRET })
+    const expired = await expiredToken('DOCTOR')
+    const forged = await forgedToken('DOCTOR')
     for (const options of [{ token: null }, { token: expired }, { token: forged }, { token: 'not.a.jwt' },
       { token: null, headers: { authorization: 'Bearer not a token' } }] as Options[]) {
       assertError(await annotate(ORIGINAL, fileForm(png()), options), 401)
@@ -234,7 +234,7 @@ describe('only a DOCTOR: checked before the body is read, nothing stored', () =>
   })
 
   test('STAFF, PATIENT (even of this record) and a service token: 403', async () => {
-    const tokens = [await userToken('STAFF'), await userToken('PATIENT', { fhirPatientId: 'pat-1' }), await userToken('PATIENT'),
+    const tokens = [await keycloakToken('STAFF'), await keycloakToken('PATIENT', { fhirPatientId: 'pat-1' }), await keycloakToken('PATIENT'),
       await sign(serviceClaims('clinical'))]
     for (const token of tokens) assertError(await annotate(ORIGINAL, fileForm(png()), { token }), 403)
     assertError(await annotate(ORIGINAL, fileForm(png()), { token: null, headers: { authorization: `Bearer ${await sign(serviceClaims('images'))}` } }), 403)
@@ -318,7 +318,7 @@ describe('rejected annotations store nothing', () => {
 
   test('not multipart: 415', async () => {
     const response = await t.app.inject({ method: 'POST', url: `/api/images/${ORIGINAL}/annotated`, payload: png(),
-      headers: { 'content-type': 'image/png', cookie: `medicore_token=${doctor}` } })
+      headers: { 'content-type': 'image/png', authorization: `Bearer ${doctor}` } })
     assertError(response, 415)
     assertNothingStored()
   })
@@ -331,7 +331,7 @@ describe('rejected annotations store nothing', () => {
 
   test('there is no way to change or delete an annotation: 404 for other methods', async () => {
     for (const method of ['GET', 'PUT', 'PATCH', 'DELETE'] as const) {
-      const response = await t.app.inject({ method, url: `/api/images/${ORIGINAL}/annotated`, headers: { cookie: `medicore_token=${doctor}` } })
+      const response = await t.app.inject({ method, url: `/api/images/${ORIGINAL}/annotated`, headers: { authorization: `Bearer ${doctor}` } })
       assertError(response, 404)
     }
     assertNothingStored()

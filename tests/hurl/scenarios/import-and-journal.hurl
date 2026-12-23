@@ -16,20 +16,19 @@ HTTP 201
 new_patient_id: jsonpath "$.id"
 
 # 2. The doctor signs in.
-POST {{base_url}}/api/auth/login
-{
-  "email": "{{doctor_email}}",
-  "password": "{{doctor_password}}"
-}
+GET {{base_url}}/api/auth/me
+Authorization: Bearer {{doctor_token}}
 HTTP 200
 [Asserts]
 jsonpath "$.role" == "DOCTOR"
 
 # 3. Not in MediCore yet: the record can't be read, and the import search shows it as not registered.
 GET {{base_url}}/api/patients/{{new_patient_id}}
+Authorization: Bearer {{doctor_token}}
 HTTP 404
 
 POST {{base_url}}/api/patients/import/search
+Authorization: Bearer {{doctor_token}}
 [Options]
 # In case the FHIR server needs a moment before the new Patient is found.
 retry: 10
@@ -45,6 +44,7 @@ jsonpath "$..[?(@.id == '{{new_patient_id}}')].importable" == true
 
 # 4. Import.
 POST {{base_url}}/api/patients/import
+Authorization: Bearer {{doctor_token}}
 {
   "fhirPatientId": "{{new_patient_id}}"
 }
@@ -56,6 +56,7 @@ jsonpath "$.registered" == true
 
 # A second import of the same patient is refused.
 POST {{base_url}}/api/patients/import
+Authorization: Bearer {{doctor_token}}
 {
   "fhirPatientId": "{{new_patient_id}}"
 }
@@ -65,6 +66,7 @@ jsonpath "$.code" == "ALREADY_REGISTERED"
 
 # Now MediCore knows the patient.
 GET {{base_url}}/api/patients/{{new_patient_id}}
+Authorization: Bearer {{doctor_token}}
 HTTP 200
 [Asserts]
 jsonpath "$.id" == "{{new_patient_id}}"
@@ -72,11 +74,13 @@ jsonpath "$.birthDate" == "1990-01-01"
 
 # 5. An encounter with the doctor's own practitioner, then a diagnosis made at that encounter.
 GET {{base_url}}/api/practitioners
+Authorization: Bearer {{doctor_token}}
 HTTP 200
 [Captures]
 practitioner_id: jsonpath "$[?(@.own == true)].id"
 
 POST {{base_url}}/api/patients/{{new_patient_id}}/encounters
+Authorization: Bearer {{doctor_token}}
 {
   "startTime": "2026-12-01T10:30:00+01:00",
   "practitionerId": "{{practitioner_id}}",
@@ -87,6 +91,7 @@ HTTP 201
 encounter_id: jsonpath "$.id"
 
 POST {{base_url}}/api/patients/{{new_patient_id}}/conditions
+Authorization: Bearer {{doctor_token}}
 {
   "diagnosis": "Hurl scenario diagnosis",
   "encounterId": "{{encounter_id}}"
@@ -97,6 +102,7 @@ condition_id: jsonpath "$.id"
 
 # 6. The journal shows both, linked to each other.
 GET {{base_url}}/api/patients/{{new_patient_id}}/encounters
+Authorization: Bearer {{doctor_token}}
 [Options]
 # HAPI can answer a just-repeated search from its cache for up to ~60 s (see clinical/doctor-record.hurl).
 retry: 75
@@ -109,6 +115,7 @@ jsonpath "$.encounters[0].type" == "Encounter for check up"
 jsonpath "$.encounters[0].start" == "2026-12-01T10:30:00+01:00"
 
 GET {{base_url}}/api/patients/{{new_patient_id}}/conditions
+Authorization: Bearer {{doctor_token}}
 [Options]
 retry: 75
 retry-interval: 1000

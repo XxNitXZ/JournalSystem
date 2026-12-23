@@ -43,6 +43,7 @@ import com.medinexus.medicore.auth.entity.Role;
 import com.medinexus.medicore.auth.entity.User;
 import com.medinexus.medicore.auth.repository.UserRepository;
 import com.medinexus.medicore.clinicalapi.ClinicalClient;
+import com.medinexus.medicore.keycloak.KeycloakUsers;
 import com.medinexus.medicore.journalaccess.dto.JournalAccessRequestDetail;
 
 /**
@@ -61,9 +62,10 @@ class JournalAccessServiceTest {
     private final UserRepository users = mock(UserRepository.class);
     private final ClinicalClient clinical = mock(ClinicalClient.class);
     private final JournalAccessMatcher matcher = mock(JournalAccessMatcher.class);
+    private final KeycloakUsers keycloak = mock(KeycloakUsers.class);
     private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
     private final JournalAccessService service = new JournalAccessService(requests, users, clinical, matcher,
-            new TransactionTemplate(transactionManager), Clock.fixed(NOW, ZoneOffset.UTC));
+            keycloak, new TransactionTemplate(transactionManager), Clock.fixed(NOW, ZoneOffset.UTC));
 
     private static final List<JournalAccessStatus> OPEN =
             List.of(JournalAccessStatus.AWAITING_RECORD, JournalAccessStatus.PENDING);
@@ -326,11 +328,12 @@ class JournalAccessServiceTest {
 
         service.approve(DOCTOR, 5L);
 
-        var order = inOrder(clinical, transactionManager, requests, users);
+        var order = inOrder(clinical, transactionManager, requests, users, keycloak);
         order.verify(clinical).patientRecord(FHIR_ID);         // remote check before the transaction
         order.verify(transactionManager).getTransaction(any());
         order.verify(requests).decideIfPending(5L, JournalAccessStatus.APPROVED, 1L, NOW);
         order.verify(users).assignPatientIfUnlinked(7L, FHIR_ID);
+        order.verify(keycloak).setPatientLink(7L, FHIR_ID);    // last, but before the commit (NIT-1020)
         order.verify(transactionManager).commit(any());
         verify(transactionManager, never()).rollback(any());
         assertThat(output.getAll()).contains("Journal access request approved: requestId=5, accountId=7, reviewerId=1")
@@ -421,6 +424,23 @@ class JournalAccessServiceTest {
 
         verify(transactionManager, org.mockito.Mockito.times(3)).rollback(any());
         verify(transactionManager, never()).commit(any());
+        verifyNoInteractions(keycloak);
+    }
+
+    @Test
+    void withoutKeycloakNothingIsApproved(CapturedOutput output) {
+        request(5L, JournalAccessStatus.PENDING);
+        when(clinical.patientRecord(FHIR_ID)).thenReturn(record(PERSONNUMMER));
+        when(requests.decideIfPending(5L, JournalAccessStatus.APPROVED, 1L, NOW)).thenReturn(1);
+        when(users.assignPatientIfUnlinked(7L, FHIR_ID)).thenReturn(1);
+        ResourceAccessException down = new ResourceAccessException("Keycloak unreachable");
+        org.mockito.Mockito.doThrow(down).when(keycloak).setPatientLink(7L, FHIR_ID);
+
+        assertThatThrownBy(() -> service.approve(DOCTOR, 5L)).isSameAs(down);
+
+        verify(transactionManager).rollback(any());
+        verify(transactionManager, never()).commit(any());
+        assertThat(output.getAll()).doesNotContain("approved").doesNotContain(FHIR_ID);
     }
 
     @Test

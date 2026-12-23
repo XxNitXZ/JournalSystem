@@ -14,15 +14,11 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
-import org.jose4j.jwk.JsonWebKeySet;
-import org.jose4j.jwk.RsaJsonWebKey;
-import org.jose4j.jwk.RsaJwkGenerator;
 import org.jose4j.jwa.AlgorithmConstraints;
 import org.jose4j.jws.JsonWebSignature;
 import org.jose4j.jwt.JwtClaims;
 import org.jose4j.jwt.NumericDate;
 import org.jose4j.keys.HmacKey;
-import org.jose4j.lang.JoseException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -43,59 +39,14 @@ import io.quarkus.test.junit.QuarkusTest;
 class KeycloakTokensTest {
 
     private static final String SEARCH = "/api/search/practitioners?name=Ana";
-    private static final RsaJsonWebKey KEY = newKey("key-1");
 
     WireMockServer fhir;
 
     @BeforeEach
-    void keycloakPublishesItsKeyAndFhirAnswersEmpty() {
+    void fhirAnswersEmpty() {
         fhir.resetAll();
-        fhir.stubFor(get(urlPathEqualTo("/keycloak/certs")).willReturn(okJson(new JsonWebKeySet(KEY).toJson())));
         fhir.stubFor(get(urlPathEqualTo("/fhir/Practitioner"))
                 .willReturn(okJson("{\"resourceType\":\"Bundle\",\"type\":\"searchset\"}")));
-    }
-
-    private static RsaJsonWebKey newKey(String id) {
-        try {
-            RsaJsonWebKey key = RsaJwkGenerator.generateJwk(2048);
-            key.setKeyId(id);
-            return key;
-        } catch (JoseException failure) {
-            throw new IllegalStateException(failure);
-        }
-    }
-
-    private static JwtClaims claims(String role, Consumer<JwtClaims> change) {
-        JwtClaims claims = new JwtClaims();
-        claims.setIssuer("http://localhost/auth/realms/medicore");
-        claims.setAudience("medicore-api");
-        claims.setSubject("e14557b0-5115-4417-a726-125675dbc6ef");
-        claims.setIssuedAtToNow();
-        claims.setExpirationTimeMinutesInTheFuture(5);
-        claims.setClaim("typ", "Bearer");
-        claims.setClaim("realm_access", Map.of("roles", List.of(role)));
-        claims.setClaim("email", "anna@example.test");
-        claims.setClaim("account_id", "42");
-        change.accept(claims);
-        return claims;
-    }
-
-    private static String sign(JwtClaims claims, RsaJsonWebKey key) {
-        JsonWebSignature token = new JsonWebSignature();
-        token.setPayload(claims.toJson());
-        token.setKey(key.getPrivateKey());
-        token.setKeyIdHeaderValue(key.getKeyId());
-        token.setHeader("typ", "JWT");
-        token.setAlgorithmHeaderValue("RS256");
-        return serialize(token);
-    }
-
-    private static String serialize(JsonWebSignature token) {
-        try {
-            return token.getCompactSerialization();
-        } catch (JoseException failure) {
-            throw new IllegalStateException(failure);
-        }
     }
 
     private static int search(String token) {
@@ -105,13 +56,13 @@ class KeycloakTokensTest {
     @ParameterizedTest
     @ValueSource(strings = {"DOCTOR", "STAFF"})
     void doctorsAndStaffMaySearch(String role) {
-        given().header("Authorization", "Bearer " + sign(claims(role, c -> { }), KEY)).when().get(SEARCH)
+        given().header("Authorization", "Bearer " + TestTokens.user(role)).when().get(SEARCH)
                 .then().statusCode(200);
     }
 
     @Test
     void patientsGet403() {
-        given().header("Authorization", "Bearer " + sign(claims("PATIENT", c -> { }), KEY)).when().get(SEARCH)
+        given().header("Authorization", "Bearer " + TestTokens.user("PATIENT")).when().get(SEARCH)
                 .then().statusCode(403).body("status", is(403));
     }
 
@@ -119,13 +70,13 @@ class KeycloakTokensTest {
     @Test
     void theFhirIdClaimIsUsedForMe() {
         String me = "/api/search/practitioners/me/patients";
-        given().header("Authorization", "Bearer " + sign(claims("DOCTOR", c -> { }), KEY)).when().get(me)
+        given().header("Authorization", "Bearer " + TestTokens.user("DOCTOR")).when().get(me)
                 .then().statusCode(400);
-        given().header("Authorization", "Bearer " + sign(claims("DOCTOR",
-                c -> c.setClaim("fhirPractitionerId", "not,an,id")), KEY)).when().get(me).then().statusCode(400);
+        given().header("Authorization", "Bearer " + TestTokens.user("DOCTOR",
+                c -> c.setClaim("fhirPractitionerId", "not,an,id"))).when().get(me).then().statusCode(400);
         fhir.stubFor(get(urlPathEqualTo("/clinical/internal/patients/registered")).willReturn(okJson("[]")));
-        int status = given().header("Authorization", "Bearer " + sign(claims("DOCTOR",
-                c -> c.setClaim("fhirPractitionerId", "pr-own")), KEY)).when().get(me).statusCode();
+        int status = given().header("Authorization", "Bearer " + TestTokens.user("DOCTOR",
+                c -> c.setClaim("fhirPractitionerId", "pr-own"))).when().get(me).statusCode();
         assertNotEquals(400, status);
         assertNotEquals(401, status);
     }
@@ -168,33 +119,34 @@ class KeycloakTokensTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("badClaims")
     void aCorrectlySignedTokenWithWrongClaimsGives401(String why, Consumer<JwtClaims> change) {
-        given().header("Authorization", "Bearer " + sign(claims("DOCTOR", change), KEY)).when().get(SEARCH)
+        given().header("Authorization", "Bearer " + TestTokens.user("DOCTOR", change)).when().get(SEARCH)
                 .then().statusCode(401).body("status", is(401)).body("error", is("Unauthorized"));
         fhir.verify(0, getRequestedFor(urlPathEqualTo("/fhir/Practitioner")));
     }
 
     @Test
     void forgedSignaturesGive401() {
-        JwtClaims claims = claims("DOCTOR", c -> { });
+        JwtClaims claims = TestTokens.userClaims("DOCTOR", c -> { });
         JsonWebSignature hs256 = new JsonWebSignature();
         hs256.setPayload(claims.toJson());
         hs256.setAlgorithmHeaderValue("HS256");
-        hs256.setKey(new HmacKey(KEY.getPublicKey().getEncoded()));
+        hs256.setKey(new HmacKey(TestTokens.publicKeyBytes()));
         JsonWebSignature unsigned = new JsonWebSignature();
         unsigned.setPayload(claims.toJson());
         unsigned.setAlgorithmConstraints(AlgorithmConstraints.NO_CONSTRAINTS);
         unsigned.setAlgorithmHeaderValue("none");
         // Signed by Keycloak, but claiming to come from MediCore itself.
-        String wrongSide = sign(claims("DOCTOR", c -> {
+        String wrongSide = TestTokens.user("DOCTOR", c -> {
             c.setIssuer("medicore");
             c.setSubject("42");
             c.setClaim("typ", "user");
             c.setClaim("role", "DOCTOR");
-        }), KEY);
+        });
         // MediCore's secret used for a token that names Keycloak.
-        String ownSecret = TestTokens.sign(TestTokens.userClaims("DOCTOR").issuer("http://localhost/auth/realms/medicore"));
-        for (String token : List.of(sign(claims, newKey("key-1")), sign(claims, newKey("unknown")), serialize(hs256),
-                serialize(unsigned), wrongSide, ownSecret)) {
+        String ownSecret = TestTokens.sign(TestTokens.oldLoginClaims("DOCTOR").issuer(TestTokens.ISSUER));
+        for (String token : List.of(TestTokens.sign(claims, TestTokens.newKey("key-1")),
+                TestTokens.sign(claims, TestTokens.newKey("unknown")), TestTokens.serialize(hs256),
+                TestTokens.serialize(unsigned), wrongSide, ownSecret)) {
             assertEquals(401, search(token));
         }
     }

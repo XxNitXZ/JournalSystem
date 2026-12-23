@@ -43,8 +43,8 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * NIT-337: a whole conversation over real HTTP against the real "messaging" schema. Messaging runs for real; Identity
  * is a small HTTP server in this test that answers I1/I2 (docs/architecture.md §13) from synthetic accounts, so
- * {@code IdentityClient}, the service token, the timeouts and the JSON all run for real too. Requests carry the same
- * JWT cookie Identity's login sets.
+ * {@code IdentityClient}, the service token, the timeouts and the JSON all run for real too. Requests carry a
+ * user token as Keycloak makes it.
  *
  * <p>Needs the Messaging database (DB_URL, MESSAGING_DB_PASSWORD); skipped without it. Account ids are random and
  * high, and the test deletes its messages afterwards, so it can also run against a developer database.
@@ -82,6 +82,7 @@ class MessagingFlowIntegrationTest {
 
     @DynamicPropertySource
     static void identityUrl(DynamicPropertyRegistry registry) throws IOException {
+        registry.add("medinexus.keycloak.jwk-set-uri", TestTokens::keysUrl);
         identity = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         identity.createContext("/internal/users", exchange -> {
             String query = URLDecoder.decode(exchange.getRequestURI().getRawQuery(), StandardCharsets.UTF_8);
@@ -134,10 +135,10 @@ class MessagingFlowIntegrationTest {
 
     private HttpResponse<String> call(String method, String path, long accountId, Role role, String body)
             throws Exception {
-        String token = TestTokens.tokens().userToken(
+        String token = TestTokens.bearer(
                 new UserClaims(accountId, "flow-" + accountId + "@example.test", role, null, null, null, null));
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
-                .header("Cookie", TestTokens.COOKIE + "=" + token)
+                .header("Authorization", token)
                 .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofString(body));
         if (body != null) request.header("Content-Type", "application/json");
