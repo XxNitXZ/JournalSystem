@@ -1,5 +1,6 @@
-# Builds and tests every MediCore component (Lab 3, US-01.01 and US-01.02). Each job writes a test summary on the run's
-# page and uploads its full reports. The branch rule on main requires the four job names: renaming one blocks merges.
+# Builds and tests every MediCore component (Lab 3, US-01.01 and US-01.02), then builds the images (US-02.01). Each test
+# job writes a test summary on the run's page and uploads its full reports. The branch rule on main requires the names
+# of the four test jobs: renaming one blocks merges.
 #
 # Runs on pull requests to dev and main, and on every push to main (a merge is a push). Jobs that publish or deploy
 # must only run for main, never for a pull request: give them `if: github.event_name == 'push'`.
@@ -215,3 +216,21 @@ jobs:
         with:
           name: test-reports-mediportal
           path: ${{ runner.temp }}/junit.xml
+
+  # Only builds: the images disappear with the runner. If a test job fails, this job is skipped.
+  docker-images:
+    name: Docker image (${{ matrix.image }})
+    needs: [spring, search, images, mediportal]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [identity, clinical, messaging, search, images, mediportal]
+    steps:
+      - uses: actions/checkout@v7
+      # On a pull request github.sha is GitHub's temporary merge commit; on main it is the real commit.
+      - name: Build the image, tagged with the commit SHA
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: bash infrastructure/build-images.sh ${{ matrix.image }}

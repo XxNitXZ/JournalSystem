@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Builds the MediCore images for the local Kubernetes cluster (NIT-359), tagged :dev.
+# Builds the MediCore images, tagged :dev for the local Kubernetes cluster (NIT-359). CI runs it too and sets IMAGE_TAG
+# to the commit SHA (NIT-975).
 #
 #   bash infrastructure/build-images.sh                       all images
 #   bash infrastructure/build-images.sh identity mediportal   only these
+#   IMAGE_TAG=1a2b3c bash infrastructure/build-images.sh      another tag
 #
 # Run it again after changing code: Docker reuses every unchanged layer and the Maven/npm caches, so only what changed
 # is rebuilt. The images are built locally; loading them into kind is a separate step (US-03.02).
@@ -10,7 +12,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-TAG=dev
+TAG=${IMAGE_TAG:-dev}
 ALL=(identity clinical messaging search images mediportal)
 SELECTED=("$@")
 [ ${#SELECTED[@]} -eq 0 ] && SELECTED=("${ALL[@]}")
