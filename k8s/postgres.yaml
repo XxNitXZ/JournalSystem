@@ -1,4 +1,5 @@
-# PostgreSQL for the whole platform: one instance, one schema and one user per service (docs/architecture.md §7).
+# PostgreSQL for the whole platform: one instance, one schema and one user per service (docs/architecture.md §7),
+# plus a separate database for Keycloak (NIT-978).
 #
 # A StatefulSet instead of a Deployment: its pod gets a stable name (postgres-0) and keeps its own disk across
 # restarts. The disk is a PersistentVolumeClaim made from volumeClaimTemplates below (data-postgres-0). Deleting the pod
@@ -47,6 +48,10 @@ spec:
             - name: IMAGES_DB_PASSWORD
               valueFrom:
                 secretKeyRef: { name: medicore-secrets, key: IMAGES_DB_PASSWORD }
+            # Read by provision-keycloak.sql, in the same way (NIT-978).
+            - name: KEYCLOAK_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: KEYCLOAK_DB_PASSWORD }
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits: { memory: 512Mi }
@@ -85,6 +90,9 @@ spec:
             - name: init
               mountPath: /medicore-init/provision-images.sql
               subPath: provision-images.sql
+            - name: init
+              mountPath: /medicore-init/provision-keycloak.sql
+              subPath: provision-keycloak.sql
       volumes:
         - name: init
           configMap:

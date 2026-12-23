@@ -51,13 +51,16 @@ confirm_destructive() {
   [ "$answer" = "$word" ] || die "Not confirmed. Nothing was changed."
 }
 
-# Creates the Images service's schema and user (NIT-342) in a database that already has data, or only sets that
-# user's password again: provision-images.sql is idempotent and never touches other schemas, users or data. A fresh
-# Postgres has already run it from 10-init-schemas.sh. The password is read from the pod's environment.
+# Creates the Images service's schema and user (NIT-342) and Keycloak's database and user (NIT-978) in a Postgres that
+# already has data. Both files are idempotent and never touch other schemas, users or data. A fresh Postgres has
+# already run them from 10-init-schemas.sh. The passwords are read from the pod's environment.
 provision_database() {
   step "Provision database (images schema)" "See: kubectl -n medicore logs postgres-0" \
     kc -n "$NAMESPACE" exec postgres-0 -c postgres -- sh -c \
     'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /medicore-init/provision-images.sql'
+  step "Provision database (Keycloak)" "See: kubectl -n medicore logs postgres-0" \
+    kc -n "$NAMESPACE" exec postgres-0 -c postgres -- sh -c \
+    'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /medicore-init/provision-keycloak.sql'
 }
 
 # Waits until Postgres is rolled out, provisions it, then waits for every Deployment (pods Running and Ready).
@@ -66,7 +69,8 @@ wait_platform() {
   step "PostgreSQL ready" "See: kubectl -n medicore describe pod postgres-0 ; kubectl -n medicore logs postgres-0" \
     kc -n "$NAMESPACE" rollout status statefulset/postgres --timeout="${timeout}s"
   provision_database
-  for name in "${SERVICES[@]}"; do
+  # SERVICES are the images we build ourselves; Keycloak's is downloaded.
+  for name in keycloak "${SERVICES[@]}"; do
     step "$name ready" "See: kubectl -n medicore describe pods -l app=$name ; kubectl -n medicore logs deploy/$name" \
       kc -n "$NAMESPACE" rollout status "deployment/$name" --timeout="${timeout}s"
   done

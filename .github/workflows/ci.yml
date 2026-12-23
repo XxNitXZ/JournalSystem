@@ -164,7 +164,7 @@ jobs:
             --test-reporter=spec --test-reporter-destination=stdout
             --test-reporter=junit --test-reporter-destination=${{ runner.temp }}/junit.xml
         run: npm test
-      # The Java contract test needs compiled Java classes, and goes away with the shared JWT secret (Keycloak, EPIC-06).
+      # The Java contract test needs compiled Java classes, and goes away with the shared JWT secret (NIT-1005).
       - name: Test summary
         if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
         run: >-

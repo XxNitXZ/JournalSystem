@@ -76,13 +76,17 @@ function Confirm-Destructive([string]$What, [string]$Word, [switch]$Yes) {
     if ($answer -cne $Word) { throw 'Not confirmed. Nothing was changed.' }
 }
 
-# Creates the Images service's schema and user (NIT-342) in a database that already has data, or only sets that
-# user's password again: provision-images.sql is idempotent and never touches other schemas, users or data. A fresh
-# Postgres has already run it from 10-init-schemas.sh. The password is read from the pod's environment.
+# Creates the Images service's schema and user (NIT-342) and Keycloak's database and user (NIT-978) in a Postgres that
+# already has data. Both files are idempotent and never touch other schemas, users or data. A fresh Postgres has
+# already run them from 10-init-schemas.sh. The passwords are read from the pod's environment.
 function Invoke-DatabaseProvisioning {
     Invoke-Step 'Provision database (images schema)' {
         kubectl --context $Context -n $Namespace exec postgres-0 -c postgres -- sh -c `
             'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /medicore-init/provision-images.sql'
+    } 'See: kubectl -n medicore logs postgres-0'
+    Invoke-Step 'Provision database (Keycloak)' {
+        kubectl --context $Context -n $Namespace exec postgres-0 -c postgres -- sh -c `
+            'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /medicore-init/provision-keycloak.sql'
     } 'See: kubectl -n medicore logs postgres-0'
 }
 
@@ -91,7 +95,8 @@ function Wait-Platform([int]$TimeoutSeconds = 600) {
     Invoke-Step 'PostgreSQL ready' { kubectl --context $Context -n $Namespace rollout status statefulset/postgres --timeout="${TimeoutSeconds}s" } `
         'See: kubectl -n medicore describe pod postgres-0 ; kubectl -n medicore logs postgres-0'
     Invoke-DatabaseProvisioning
-    foreach ($name in $Services) {
+    # $Services are the images we build ourselves; Keycloak's is downloaded.
+    foreach ($name in @('keycloak') + $Services) {
         Invoke-Step "$name ready" { kubectl --context $Context -n $Namespace rollout status "deployment/$name" --timeout="${TimeoutSeconds}s" } `
             "See: kubectl -n medicore describe pods -l app=$name ; kubectl -n medicore logs deploy/$name"
     }

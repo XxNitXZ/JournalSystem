@@ -4,7 +4,7 @@
 # init-schemas.sql (NIT-324), then the Images service's schema and user with provision-images.sql (NIT-342), using
 # the passwords from the Secret medicore-secrets (env vars set in postgres.yaml). The passwords are handed to psql
 # as variables or read from the environment (the SQL files explain why); they are never echoed or logged.
-# A Postgres that already has data skips this file: k8s/deploy.ps1 / deploy.sh run provision-images.sql on it.
+# A Postgres that already has data skips this file: k8s/deploy.ps1 / deploy.sh run the provision-*.sql files.
 set -e
 
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
@@ -15,3 +15,6 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
 
 # Reads IMAGES_DB_PASSWORD from the environment.
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -f /medicore-init/provision-images.sql
+
+# Keycloak's own database and user (NIT-978). Reads KEYCLOAK_DB_PASSWORD from the environment.
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -f /medicore-init/provision-keycloak.sql

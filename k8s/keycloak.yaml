@@ -1,0 +1,138 @@
+# Keycloak: the login server (NIT-978). It keeps users and passwords, shows the login page and signs the tokens.
+#
+# One address for tokens, two ways to reach it. Tokens always carry the issuer http://localhost/auth/realms/medicore
+# (KC_HOSTNAME), which is where the browser finds Keycloak through the Ingress. Inside a pod, `localhost` is the pod
+# itself, so services fetch the public keys from http://keycloak:8080/auth/... instead and only compare the issuer as
+# text.
+#
+# Its data is in its own database in our Postgres (postgres/provision-keycloak.sql), so the pod itself needs no disk.
+# The realm comes from keycloak/medicore-realm.json (NIT-979). See docs/kubernetes.md §13.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+spec:
+  replicas: 1
+  # One pod at a time: two would run without a shared cache (KC_CACHE=local) and not know each other's logins.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: keycloak
+  template:
+    metadata:
+      labels:
+        app: keycloak
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      # Waits until Keycloak's database exists and accepts its password: in a cluster that already had data, the
+      # deploy script creates the database only after Postgres has restarted.
+      initContainers:
+        - name: wait-for-database
+          image: postgres:18
+          command:
+            - sh
+            - -c
+            - until psql -h postgres -U keycloak_svc -d keycloak -c 'SELECT 1' >/dev/null; do sleep 2; done
+          env:
+            - name: PGCONNECT_TIMEOUT
+              value: "3"
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: KEYCLOAK_DB_PASSWORD }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.8.4
+          # --import-realm creates the realm from /opt/keycloak/data/import, and skips it if the realm already exists.
+          args: ["start", "--import-realm"]
+          ports:
+            - name: http
+              containerPort: 8080
+            # Health checks only; not in the Service, so not reachable through the Ingress.
+            - name: management
+              containerPort: 9000
+          env:
+            - name: KC_DB
+              value: postgres
+            - name: KC_DB_URL_HOST
+              value: postgres
+            - name: KC_DB_URL_DATABASE
+              value: keycloak
+            - name: KC_DB_USERNAME
+              value: keycloak_svc
+            - name: KC_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: KEYCLOAK_DB_PASSWORD }
+            # Creates the administrator on the very first start only.
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              value: admin
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: medicore-secrets, key: KEYCLOAK_ADMIN_PASSWORD }
+            - name: KC_HOSTNAME
+              value: http://localhost/auth
+            # Calls from inside the cluster get addresses with the host they used (http://keycloak:8080).
+            - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
+              value: "true"
+            - name: KC_HTTP_RELATIVE_PATH
+              value: /auth
+            - name: KC_HTTP_MANAGEMENT_RELATIVE_PATH
+              value: /
+            # Plain http: the cluster is only reachable from this computer. Envoy passes the browser's address on.
+            - name: KC_HTTP_ENABLED
+              value: "true"
+            - name: KC_PROXY_HEADERS
+              value: xforwarded
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            - name: KC_CACHE
+              value: local
+          # See identity.yaml for requests, limits and probes. The heap may use 70 % of the limit (the image's default),
+          # and Keycloak needs about 300 MB more outside it. The first start is the slowest: it creates 101 tables.
+          resources:
+            requests: { cpu: 100m, memory: 768Mi }
+            limits: { memory: 1280Mi }
+          startupProbe:
+            httpGet: { path: /health/started, port: management }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health/ready, port: management }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health/live, port: management }
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: realm
+              mountPath: /opt/keycloak/data/import
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+      volumes:
+        - name: realm
+          configMap:
+            name: keycloak-realm
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+spec:
+  type: ClusterIP
+  selector:
+    app: keycloak
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

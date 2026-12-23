@@ -19,6 +19,7 @@ labels:
 resources:
   - namespace.yaml
   - postgres.yaml
+  - keycloak.yaml
   - identity.yaml
   - clinical.yaml
   - messaging.yaml
@@ -47,12 +48,18 @@ configMapGenerator:
       - PGDATABASE=medinexus_db
       - PGUSER=images_svc
   # What Postgres runs on its first start: create the schemas and service users (postgres.yaml). The deploy scripts
-  # also run provision-images.sql on an existing database (NIT-342).
+  # also run the provision-*.sql files on an existing database (NIT-342, NIT-978).
   - name: postgres-init
     files:
       - postgres/init-schemas.sql
       - postgres/10-init-schemas.sh
       - postgres/provision-images.sql
+      - postgres/provision-keycloak.sql
+  # Keycloak's realm, client, roles and claims (NIT-979). Imported only when the realm doesn't exist yet
+  # (docs/kubernetes.md §13).
+  - name: keycloak-realm
+    files:
+      - keycloak/medicore-realm.json
 
 secretGenerator:
   # Passwords and the JWT key, read from k8s/secrets.env. That file is gitignored: copy k8s/secrets.env.example and

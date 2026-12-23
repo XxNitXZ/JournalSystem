@@ -214,6 +214,7 @@ These names become the Kubernetes Service names in EPIC-03 (NIT-360). Services c
 | `messaging` | 8080 → 8080 | 8093 |
 | `search` | 8080 → 8080 | 8094 |
 | `images` | 3000 → 3000 | 3000 |
+| `keycloak` | 8080 → 8080 | – (use the cluster's, `http://localhost/auth`) |
 | `postgres` | 5432 → 5432 | 5432 (`medinexus-postgres` container) |
 
 Locally, each service needs its own port because they all run on one machine. The local ports start at 8091, not 8081,
@@ -240,12 +241,13 @@ operations: [`docs/kubernetes.md`](kubernetes.md). All rules use `pathType: Pref
 | 8 | `/api/messages` | `messaging:8080` | |
 | 9 | `/api/images` | `images:3000` | EPIC-04: `POST /api/images` upload (NIT-341); `GET /api/images?patientId=` listing and `GET /api/images/{id}` bytes (NIT-344); `POST /api/images/{id}/annotated` annotated copy (NIT-348) |
 | 10 | `/api/search` | `search:8080` | EPIC-05: `GET /practitioners?name=`, `GET /practitioners/{id}/patients`, `GET /practitioners/{id}/encounters?date=`, `POST /patients` (JSON body, so a personnummer is never in a URL or Envoy's access log) |
-| 11 | `/` | `mediportal:80` | the React app and its static files |
+| 11 | `/auth` | `keycloak:8080` | Keycloak: login pages, tokens, admin console (Lab 3, NIT-978) |
+| 12 | `/` | `mediportal:80` | the React app and its static files |
 
 **How matching works.** Kubernetes `Prefix` matches **whole path segments**: `/api/patients` matches
 `/api/patients` and `/api/patients/me/notes`, but not `/api/patientsfoo`. That is why rules 2 and 3 are separate:
 `/api/journal-access` does not match `/api/journal-access-requests`. When several rules match, the **longest prefix
-wins**, so `/` (rule 11) only gets requests that no `/api/...` rule matched.
+wins**, so `/` (rule 12) only gets requests that no other rule matched.
 
 **What is not routed, so it can't be reached from outside:**
 
@@ -255,7 +257,7 @@ wins**, so `/` (rule 11) only gets requests that no `/api/...` rule matched.
 | `/actuator/**`, `/q/health/**`, `/health` | Kubernetes probes call pods directly, not through the Ingress |
 | `/v3/api-docs`, `/swagger-ui`, `/q/openapi`, `/openapi.json`, `/docs` | Developer docs; read them with port-forward (below) |
 
-No rule points at them, so they fall through to rule 11 (`/`) like any unknown path, including unknown `/api/...`
+No rule points at them, so they fall through to rule 12 (`/`) like any unknown path, including unknown `/api/...`
 paths. The MediPortal nginx then answers with its SPA page or a 404. No backend service is ever reached through
 these paths from outside the cluster. (Checked with a script: all 34 paths MediPortal calls today route to the
 intended service, and `/internal/*`, `/actuator/*` and `/v3/api-docs` land on `mediportal`.)

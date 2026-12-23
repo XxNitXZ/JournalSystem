@@ -1,14 +1,14 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Deploys the whole MediCore platform (PostgreSQL, Identity, Clinical, Messaging, Search, Images, MediPortal) into the
+    Deploys the whole MediCore platform (PostgreSQL, Keycloak, Identity, Clinical, Messaging, Search, Images, MediPortal) into the
     kind cluster and waits until it is healthy (NIT-366, NIT-868). k8s/deploy.sh does the same on macOS and Linux.
 
 .DESCRIPTION
     Idempotent: `kubectl apply -k k8s/` only changes what differs from the files. Creates k8s/secrets.env with random
     values the first time and never changes a value in it (the cluster's PostgreSQL keeps the passwords it was first
     started with); keys added later, like IMAGES_DB_PASSWORD, are filled in. After PostgreSQL is up, the Images schema
-    and user are provisioned (idempotent, other data untouched). Run .\k8s\cluster-up.ps1 first. See docs/kubernetes.md.
+    and user and Keycloak's database are provisioned (idempotent, other data untouched). Run .\k8s\cluster-up.ps1 first. See docs/kubernetes.md.
 
 .EXAMPLE
     .\k8s\deploy.ps1
@@ -34,7 +34,8 @@ Invoke-Step 'Apply k8s/ (kustomize)' { kubectl --context $Context apply -k $K8sD
 Wait-Platform $TimeoutSeconds
 
 # Smoke test through the Ingress: http://localhost -> Envoy -> MediPortal, Identity, Images and Search (an upload and
-# a search without a token must be refused by Images and Search themselves with 401).
+# a search without a token must be refused by Images and Search themselves with 401). Keycloak must
+# serve the realm with the issuer that every token carries.
 Write-Host '==> Smoke test http://localhost'
 $portal = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 'http://localhost/'
 $health = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 'http://localhost/api/health'
@@ -48,6 +49,13 @@ if ($portal.StatusCode -ne 200 -or $health.StatusCode -ne 200 -or $images -ne 40
     throw "http://localhost does not answer as expected (without a token /api/images: HTTP $images, /api/search: HTTP $search)."
 }
 Write-Host "    MediPortal: HTTP $($portal.StatusCode), /api/health: $($health.Content), without a token /api/images: HTTP $images, /api/search: HTTP $search"
+$keycloak = $null
+try { $keycloak = Invoke-RestMethod -TimeoutSec 10 'http://localhost/auth/realms/medicore/.well-known/openid-configuration' }
+catch { }  # A failed request gets the message below.
+if ($keycloak.issuer -ne 'http://localhost/auth/realms/medicore') {
+    throw 'Keycloak does not serve the realm medicore. See: kubectl -n medicore logs deploy/keycloak'
+}
+Write-Host "    Keycloak: issuer $($keycloak.issuer)"
 
 Write-Host ''
 Invoke-Native { kubectl --context $Context -n $Namespace get pods -o wide } | Out-Null

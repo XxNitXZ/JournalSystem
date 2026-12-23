@@ -6,7 +6,7 @@
 # controller only means changing the class name.
 #
 # `Prefix` matches whole path segments (/api/patients matches /api/patients/me but not /api/patientsfoo), and the
-# longest matching prefix wins, so `/` only gets what no /api rule matched. /internal/** and /actuator/** have no rule
+# longest matching prefix wins, so `/` only gets what no other rule matched. /internal/** and /actuator/** have no rule
 # and land on MediPortal's nginx, which answers 404 for /api/... and never reaches a backend.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -27,4 +27,6 @@ spec:
           - { path: /api/messages, pathType: Prefix, backend: { service: { name: messaging, port: { name: http } } } }
           - { path: /api/images, pathType: Prefix, backend: { service: { name: images, port: { name: http } } } }
           - { path: /api/search, pathType: Prefix, backend: { service: { name: search, port: { name: http } } } }
+          # Keycloak: login pages, tokens and the admin console (NIT-978).
+          - { path: /auth, pathType: Prefix, backend: { service: { name: keycloak, port: { name: http } } } }
           - { path: /, pathType: Prefix, backend: { service: { name: mediportal, port: { name: http } } } }

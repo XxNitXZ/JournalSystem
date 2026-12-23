@@ -1,7 +1,7 @@
 # MediCore on local Kubernetes (kind)
 
-How to run the whole MediCore platform (PostgreSQL, Identity, Clinical, Messaging, Search, Images, MediPortal) in a local Kubernetes
-cluster, update it, look into it and recover it (EPIC-03, US-03.02: NIT-365, NIT-366, NIT-363, NIT-367). The service
+How to run the whole MediCore platform (PostgreSQL, Keycloak, Identity, Clinical, Messaging, Search, Images, MediPortal) in a local
+Kubernetes cluster, update it, look into it and recover it (EPIC-03, US-03.02: NIT-365, NIT-366, NIT-363, NIT-367). The service
 architecture itself is described in [architecture.md](architecture.md) (§7 schemas, §8 routes, §9 authentication).
 
 ## 1. Prerequisites
@@ -15,7 +15,7 @@ architecture itself is described in [architecture.md](architecture.md) (§7 sche
 | Contour / Envoy | 1.33.8 / 1.38.9 | via `k8s/cluster-up.*` |
 
 kubectl may differ by one minor version from the cluster (1.36–1.38 work with 1.37). Ports 80 and 443 on this
-computer must be free. The cluster needs internet access: it pulls `postgres:18` and Contour's images, and Clinical
+computer must be free. The cluster needs internet access: it pulls `postgres:18`, Keycloak and Contour's images, and Clinical
 calls the KTH HAPI FHIR server.
 
 **Platforms.** Every script exists twice: `*.ps1` for Windows PowerShell 5.1 / PowerShell 7 and `*.sh` for Bash
@@ -49,7 +49,7 @@ local development database into it; that copies real account data, so only use i
 | Script (`.ps1` / `.sh`) | What it does | Safe to repeat |
 |---|---|---|
 | `k8s/cluster-up` | Creates the kind cluster `medicore` (or reuses it), installs or updates Contour, builds the images and loads them into the node. `-SkipBuild` / `--skip-build`: only load. | yes |
-| `k8s/deploy` | Runs `generate-secrets` (creates `k8s/secrets.env`, or adds keys it lacks; never changes a value), runs `kubectl apply -k k8s/`, waits for PostgreSQL, provisions the Images schema and user (`provision-images.sql`, idempotent, §11), waits until all Deployments are ready and checks `http://localhost` (MediPortal, `/api/health`, and without a token `POST /api/images` and `GET /api/search/practitioners` = 401). | yes |
+| `k8s/deploy` | Runs `generate-secrets` (creates `k8s/secrets.env`, or adds keys it lacks; never changes a value), runs `kubectl apply -k k8s/`, waits for PostgreSQL, provisions the Images schema and user (`provision-images.sql`, idempotent, §11) and Keycloak's database (`provision-keycloak.sql`, idempotent, §13), waits until all Deployments are ready and checks `http://localhost` (MediPortal, `/api/health`, and without a token `POST /api/images` and `GET /api/search/practitioners` = 401; Keycloak's realm `medicore` with the right issuer). | yes |
 | `k8s/redeploy` | After a code change: builds the given services (default: all), loads them and runs `kubectl rollout restart`; waits for the new pods. Data is kept. `-SkipBuild` / `--skip-build`. | yes |
 | `k8s/reset` | **Destructive**, asks you to type `medicore`: `-Data` / `--data` deletes the namespace `medicore` with the cluster's database; `-Cluster` / `--cluster` deletes the whole kind cluster. `-Yes` / `--yes` skips the question. | – |
 | `infrastructure/build-images` | Builds `medicore-{identity,clinical,messaging,search,images,mediportal}:dev`. | yes |
@@ -93,6 +93,8 @@ Use `kubectl config use-context kind-medicore` once, or add `--context kind-medi
 | `kind create cluster` fails: port 80/443 | Another program uses the port. Windows: `Get-NetTCPConnection -LocalPort 80 -State Listen`; macOS: `lsof -i :80`. Stop it, or change `hostPort` in `k8s/kind-config.yaml`. |
 | Pod `ErrImageNeverPull` | The image is not in the node: `.\k8s\cluster-up.ps1 -SkipBuild` or `.\k8s\redeploy.ps1 <name>`. |
 | Pod stays `Init:0/1` | The init container waits for PostgreSQL: see `kubectl -n medicore logs postgres-0`. |
+| `keycloak` stays `Init:0/1` after `kubectl apply -k k8s/` | Its database doesn't exist yet: only `deploy` creates it. Run `deploy`. |
+| A change in `medicore-realm.json` has no effect | The realm is imported only when it doesn't exist: see §13. |
 | Pod `CrashLoopBackOff` | `kubectl -n medicore logs <pod> --previous`. Typical: database password mismatch (below), missing `JWT_SECRET`. |
 | `password authentication failed for user "identity_svc"` | `k8s/secrets.env` was replaced after the cluster's database was created; the database keeps its first passwords. Fix: restore the old file, or `.\k8s\reset.ps1 -Data` and `.\k8s\deploy.ps1` (empty database). |
 | `http://localhost` gives an empty reply | Nothing deployed yet (Envoy opens port 80 only when an Ingress exists), or Envoy not ready: `kubectl -n projectcontour get pods`. |
@@ -130,16 +132,16 @@ Use `kubectl config use-context kind-medicore` once, or add `--context kind-medi
   from any replica was accepted by all three, and Envoy spread the requests evenly).
 - **Resources.** Each Spring service requests 100m CPU / 384 Mi and may use up to 768 Mi (heap 75 % of it); Search
   (Quarkus) 50m / 128 Mi, up to 384 Mi (about 125 Mi at rest; the heap may grow to 75 % of the limit under load); Images
-  (Node.js) 50m / 128 Mi, limit 384 Mi; MediPortal 32–64 Mi; PostgreSQL 256–512 Mi. No CPU limits (they slow the JVM's
+  (Node.js) 50m / 128 Mi, limit 384 Mi; Keycloak 100m / 768 Mi, up to 1280 Mi (about 740 Mi at rest); MediPortal 32–64 Mi; PostgreSQL 256–512 Mi. No CPU limits (they slow the JVM's
   start-up).
 
 ## 9. Secrets
 
 `k8s/secrets.env` (gitignored) holds the PostgreSQL owner password, one password per service user (identity, clinical,
-messaging, images) and the JWT key. kustomize turns it into the Secret `medicore-secrets`; each pod receives only its
+messaging, images, keycloak), Keycloak's administrator password and the JWT key. kustomize turns it into the Secret `medicore-secrets`; each pod receives only its
 own keys. The file is created by the first `deploy` and must not be replaced while the cluster's database exists;
 later `deploy` runs only add keys that are missing (`IMAGES_DB_PASSWORD` was added this way in NIT-342), and
-`provision-images.sql` then creates the matching database user. A changed Secret gives it a new generated name, so
+`provision-images.sql` or `provision-keycloak.sql` then creates the matching database user. A changed Secret gives it a new generated name, so
 every pod that uses it restarts once (PostgreSQL too; its data stays on the claim). Never commit it; `k8s/secrets.env.example`
 is the template.
 
@@ -325,3 +327,47 @@ bash tests/hurl/run-api-tests.sh scenarios       # one or more folders
   listed retry until it is; `clinical/doctor-record.hurl` therefore takes about a minute.
 
 **Verified (2026-12-11)** on macOS against the kind cluster: all 9 service files and all 4 scenario files passed.
+
+## 13. Keycloak (US-03.01: NIT-978, NIT-979)
+
+Keycloak 26.8.4 is the login server: it will keep users and passwords, show the login page and sign the tokens. **Until
+US-04.01 and EPIC-04 are done, MediCore still logs in through Identity (architecture.md §9)**; Keycloak runs beside it
+and has no users yet.
+
+| | Address |
+|---|---|
+| Issuer, in every token (`iss`) | `http://localhost/auth/realms/medicore` |
+| Admin console | `http://localhost/auth/admin`, user `admin`, password `KEYCLOAK_ADMIN_PASSWORD` in `k8s/secrets.env` |
+| Public keys, for services in the cluster | `http://keycloak:8080/auth/realms/medicore/protocol/openid-connect/certs` |
+
+**One issuer, two addresses.** Inside a pod, `localhost` is the pod itself, so a service can't fetch anything from the
+issuer address. It fetches the keys from `keycloak:8080` and only compares `iss` as text. In Spring that means setting
+both `jwk-set-uri` (the address with the keys) and the expected issuer, not `issuer-uri` alone.
+
+**Data.** Users, passwords and signing keys are in the database `keycloak` in the same PostgreSQL, owned by
+`keycloak_svc`. No other service user may connect to it, and `keycloak_svc` can't read MediCore's schemas. A new
+Keycloak pod therefore continues where the old one stopped; `reset -Data` deletes this data too.
+
+**The realm** is [k8s/keycloak/medicore-realm.json](../k8s/keycloak/medicore-realm.json), without users or secrets:
+
+- Realm roles `PATIENT`, `DOCTOR`, `STAFF`, in the token under `realm_access.roles`.
+- The client `mediportal`: public (a browser can't keep a secret), only authorization code with PKCE (S256). Allowed
+  to log in from: `http://localhost` and Vite's `http://localhost:5173`. Keycloak ignores the port for `localhost`, so
+  any program on this computer could start a login; the cloud version (NIT-1089) must list its exact https address.
+- The access token lives for 5 minutes and has the audience `medicore-api`, `sub` (Keycloak's own user id), `account_id`
+  (MediCore's account id) and, if the user has them, `fhirPatientId` and `fhirPractitionerId`. All three ids are
+  **strings**.
+- Those three are user attributes that only an administrator can see or change. If users could edit their own
+  `account_id`, they could become somebody else. Email and name are also changed by administrators only, because
+  Identity owns them.
+- No self-registration and no password reset by email.
+
+**Changing the realm.** The file is imported only when the realm doesn't exist, so that a deploy never overwrites users.
+To change an existing realm, do both:
+
+1. Change the file, so new clusters get it.
+2. Make the same change in the admin console. If there are no users worth keeping, delete the realm there instead and
+   run `kubectl -n medicore rollout restart deploy/keycloak`: it is imported again. **Deleting a realm deletes its users.**
+
+`KEYCLOAK_ADMIN_PASSWORD` only applies the first time Keycloak starts. Change it later in the admin console (realm
+`master`), not in the file.

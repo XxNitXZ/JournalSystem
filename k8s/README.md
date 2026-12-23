@@ -17,7 +17,8 @@ Quick start (Windows PowerShell; macOS/Linux: the same names with `.sh`, run wit
 | `kind-config.yaml` | The kind cluster: one node, Kubernetes 1.37.0 (pinned), ports 80/443 on 127.0.0.1, label `ingress-ready` |
 | `ingress-controller/` | Contour v1.33.8 (Envoy) and the IngressClass `contour`; installed by `cluster-up` |
 | `kustomization.yaml` | The application: namespace, ConfigMaps, Secret (from `secrets.env`) and the files below |
-| `postgres.yaml`, `postgres/` | PostgreSQL 18 (StatefulSet with a 1 Gi volume), its first-start script and `provision-images.sql` (also run by `deploy`) |
+| `postgres.yaml`, `postgres/` | PostgreSQL 18 (StatefulSet with a 1 Gi volume), its first-start script and `provision-images.sql` / `provision-keycloak.sql` (also run by `deploy`) |
+| `keycloak.yaml`, `keycloak/medicore-realm.json` | Keycloak (login server) at http://localhost/auth, and its realm: roles, client, token contents (docs/kubernetes.md §13) |
 | `identity.yaml`, `clinical.yaml`, `messaging.yaml`, `search.yaml`, `images.yaml`, `mediportal.yaml` | Deployment + Service per component (Search: Quarkus, no database; Images: Node.js on port 3000, NIT-868) |
 | `ingress.yaml` | Path routes from http://localhost to the Services (`ingressClassName: contour`) |
 | `cluster-up.*`, `deploy.*`, `redeploy.*`, `reset.*`, `lib.*` | Automation (NIT-366) |
