@@ -1,0 +1,163 @@
+# Builds every MediCore component and runs the database tests (Lab 3, US-01.01).
+#
+# Runs on pull requests to dev and main, and on every push to main (a merge is a push). Jobs that publish or deploy
+# must only run for main, never for a pull request: give them `if: github.event_name == 'push'`.
+# The Lab 1 monolith (services/monolith) is deliberately not built or tested.
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [main]
+
+# The workflow only reads the code. A job that needs more asks for it itself.
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Naming bash turns on pipefail, so a failing command before a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  spring:
+    name: Identity, Clinical, Messaging
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # A temporary, empty Postgres that only exists while this job runs, so its passwords are not secrets.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: medinexus
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: medinexus_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U medinexus -d medinexus_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    # The database tests skip themselves unless DB_URL is exactly this test database and the passwords are set.
+    env:
+      DB_URL: jdbc:postgresql://localhost:5432/medinexus_test
+      IDENTITY_DB_PASSWORD: ci-only-identity
+      CLINICAL_DB_PASSWORD: ci-only-clinical
+      MESSAGING_DB_PASSWORD: ci-only-messaging
+      MODULES: services/common,services/identity,services/clinical,services/messaging
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build
+        run: ./mvnw --batch-mode --no-transfer-progress -pl "$MODULES" -DskipTests package
+      - name: Create the schemas and service users
+        env:
+          PGPASSWORD: ci-only
+        run: >-
+          psql -h localhost -U medinexus -d medinexus_test
+          -v identity_password="$IDENTITY_DB_PASSWORD"
+          -v clinical_password="$CLINICAL_DB_PASSWORD"
+          -v messaging_password="$MESSAGING_DB_PASSWORD"
+          -f infrastructure/database/init-schemas.sql
+      - name: Run the database tests
+        run: >-
+          ./mvnw --batch-mode --no-transfer-progress -pl "$MODULES"
+          -Dtest='*IntegrationTest' -Dsurefire.failIfNoSpecifiedTests=false test
+      # A skipped test doesn't fail Maven, so a wrong variable above would otherwise go unnoticed.
+      - name: Check that no database test was skipped
+        run: |
+          for service in identity clinical messaging; do
+            reports=(services/"$service"/target/surefire-reports/TEST-*IntegrationTest.xml)
+            [ -e "${reports[0]}" ] || { echo "::error::No database tests ran for $service"; exit 1; }
+            if grep -l '<skipped' "${reports[@]}"; then
+              echo "::error::Database tests were skipped for $service (files above)"; exit 1
+            fi
+            echo "$service: ${#reports[@]} test classes, none skipped"
+          done
+
+  search:
+    name: Search
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      # Not a module of the root pom.xml (Quarkus and Spring Boot versions clash), so it is built on its own.
+      - name: Build
+        run: ./mvnw --batch-mode --no-transfer-progress -f services/search -DskipTests package
+
+  images:
+    name: Images
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: medinexus
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: medinexus_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U medinexus -d medinexus_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      IMAGES_DB_PASSWORD: ci-only-images
+    defaults:
+      run:
+        working-directory: services/images
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: services/images/package-lock.json
+      - run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Create the schema and service user
+        env:
+          PGPASSWORD: ci-only
+        run: psql -h localhost -U medinexus -d medinexus_test -f ../../infrastructure/database/provision-images.sql
+      - name: Run the database tests
+        env:
+          PGHOST: localhost
+          PGPORT: '5432'
+          PGDATABASE: medinexus_test
+          PGUSER: images_svc
+        run: |
+          node --test --test-reporter=tap test/db.test.ts | tee "$RUNNER_TEMP/db-tests.tap"
+          if grep -q '# SKIP' "$RUNNER_TEMP/db-tests.tap"; then
+            echo "::error::Database tests were skipped"; exit 1
+          fi
+
+  mediportal:
+    name: MediPortal
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: MediPortal
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: MediPortal/package-lock.json
+      - run: npm ci
+      - name: Build
+        run: npm run build
