@@ -20,7 +20,6 @@ import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 
 import com.medinexus.medicore.common.http.ServiceClients;
-import com.medinexus.medicore.security.jwt.JwtSecurityConfig;
 import com.medinexus.medicore.security.jwt.TestTokens;
 import com.sun.net.httpserver.HttpServer;
 
@@ -94,7 +93,7 @@ class IdentityClientTest {
         client.clinicianPractitionerIds();
         String authorization = calls.getFirst().authorization();
         assertThat(authorization).startsWith("Bearer ");
-        Jwt token = new JwtSecurityConfig().jwtDecoder(TestTokens.properties()).decode(authorization.substring(7));
+        Jwt token = TestTokens.decoder().decode(authorization.substring(7));
         assertThat(token.getSubject()).isEqualTo("clinical");
         assertThat(token.getClaimAsString("typ")).isEqualTo("service");
         assertThat(token.getClaimAsString("role")).isEqualTo("SERVICE");

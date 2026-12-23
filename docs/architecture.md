@@ -8,7 +8,7 @@ the services depend on each other. It is built up during EPIC-01:
 | Services, ownership, cross-service dependencies | NIT-323 | ✅ this version |
 | Database schemas and Flyway split | NIT-324 | ✅ [§7](#7-database-schemas) |
 | Gateway routes and OpenAPI | NIT-326 | ✅ [§8](#8-gateway-routes-and-openapi) |
-| Authentication (JWT cookie) | NIT-327 | ✅ [§9](#9-authentication-jwt-cookie) |
+| Authentication (JWT) | NIT-327 | ✅ [§9](#9-authentication-jwt) |
 | Error format and timeouts | NIT-328 | ✅ [§10](#10-error-format-and-timeouts) |
 | Repository layout and Maven modules | NIT-788 | ✅ [§11](#11-repository-layout-and-maven-modules) |
 | Internal API Clinical → Identity (C1–C4) | NIT-330 | ✅ [§12](#12-internal-api-clinical-endpoints-used-by-identity) |
@@ -161,7 +161,7 @@ from starting.
 
 Found during the inventory. To be decided and documented in the named task:
 
-- ~~NIT-327 (auth)~~: stale claims, service tokens and CSRF are handled in [§9](#9-authentication-jwt-cookie).
+- ~~NIT-327 (auth)~~: stale claims, service tokens and CSRF are handled in [§9](#9-authentication-jwt).
   The `/api/auth/csrf` no-op was removed from Identity in NIT-338, together with MediPortal's last call to it.
 - ~~NIT-326 (routes)~~: both route findings are handled in [§8](#8-gateway-routes-and-openapi).
 ## 7. Database schemas
@@ -323,14 +323,63 @@ random for the run); nothing secret is printed or logged. Logs go to `%LOCALAPPD
 active Organization and one unregistered Patient for import (`infrastructure/local/LocalFhirStub.java`), so test data
 never reaches the shared KTH server.
 
-## 9. Authentication (JWT cookie)
+## 9. Authentication (JWT)
+
+Every service accepts two kinds of user token while the login moves to Keycloak (Lab 3):
+
+| | Keycloak's token (US-04.01) | MediCore's own token (Lab 2) |
+|---|---|---|
+| Used by | nobody yet; MediPortal from NIT-1001 | the login today, and service calls until NIT-1005 |
+| Sent as | `Authorization: Bearer` | cookie `medicore_token`; service tokens as `Authorization: Bearer` |
+| Signed with | RS256, Keycloak's private key | HS256, the shared `JWT_SECRET` |
+| Issuer | `http://localhost/auth/realms/medicore` | `medicore` |
+
+With both a Bearer header and the cookie, every service uses the header.
+
+### Keycloak tokens (NIT-981, NIT-984, NIT-985, NIT-1019)
+
+1. The service reads `iss` to choose the check. It is not verified yet, but each check uses only its own key and
+   algorithm and requires its own issuer, so naming another issuer never gives a weaker check.
+2. It checks the signature with Keycloak's public keys, the expiry (60 s clock skew), the issuer and the audience
+   `medicore-api`.
+3. It reads the user:
+
+| Claim | Becomes | Rule |
+|---|---|---|
+| `account_id` | the account id (`identity.users.id`) | a positive whole number as text. `sub` is Keycloak's own user id and is never used |
+| `realm_access.roles` | the role | exactly one of `PATIENT`, `DOCTOR`, `STAFF` |
+| `typ` | – | must be `Bearer` (not an ID token) |
+| `email` | the principal's e-mail | required |
+| `given_name`, `family_name`, `fhirPatientId`, `fhirPractitionerId` | the same as in MediCore's own token | may be absent |
+
+Anything missing or wrong gives **401**. After that the token is treated like MediCore's own: the role rules, principals
+and controllers are the same.
+
+| Service | Code |
+|---|---|
+| Identity, Clinical, Messaging | `services/common`, `security.jwt`: `IssuerRoutingJwtDecoder`, `KeycloakClaimsConverter` (translates the claims once, after verification) |
+| Images | `src/auth/keycloak.ts` |
+| Search | `security.KeycloakTokens`, `security.KeycloakKeys`, `security.BearerFirstMechanism` |
+
+**Settings.** `KEYCLOAK_ISSUER` (compared as text) and `KEYCLOAK_JWKS_URL` (where the public keys are fetched). In the
+cluster they differ, see [kubernetes.md §13](kubernetes.md). Without them a service uses `http://localhost/auth/...`,
+the cluster's Keycloak seen from this computer. Neither is secret.
+
+**The public keys** are fetched when the first Keycloak token arrives, so a service starts without Keycloak. They are
+kept for 5 minutes, and fetched again earlier for an unknown key id. If Keycloak is down, the last keys stay usable for up
+to 4 hours; a service that has none yet answers 401 and logs a warning.
+
+**No cookie for Keycloak users.** Identity renews the login cookie on `GET /api/auth/me`, `GET /api/journal-access/me`
+and a profile change, but only for someone who signed in with that cookie. Otherwise a Keycloak user would have a second
+login that signing out of Keycloak doesn't end.
+
+### MediCore's own tokens (JWT cookie and service tokens)
 
 Implemented in the monolith first (NIT-327), in the self-contained package `com.medinexus.medicore.security.jwt`,
-which NIT-788 moved into the shared `services/common` module, so every Spring service verifies tokens the same way. Node and Quarkus
-verify the same HS256 tokens with `jose` and `smallrye-jwt`. Search (EPIC-05) sets smallrye-jwt's rules in code
-(`security.JwtVerification`, because the JWT Dev Service would otherwise replace the secret in dev/test) and checks
-the claim shape in `security.MediCoreClaimsCheck`. One difference: with both a cookie and a Bearer header, Search uses
-the cookie while Spring uses the header; browsers send only the cookie and services only the header.
+which NIT-788 moved into the shared `services/common` module, so every Spring service verifies tokens the same way. Node
+and Quarkus verify the same HS256 tokens with `jose` and `smallrye-jwt`. Search (EPIC-05) sets smallrye-jwt's rules in
+code (`security.JwtVerification`, because the JWT Dev Service would otherwise replace the secret in dev/test) and checks
+the claim shape in `security.MediCoreClaimsCheck`.
 
 **How it works**
 
@@ -443,7 +492,7 @@ infrastructure/  docs/
 
 | Package | Contents |
 |---|---|
-| `security.jwt` | JWT signing and verification, cookie, service tokens ([§9](#9-authentication-jwt-cookie)) |
+| `security.jwt` | JWT signing and verification, cookie, service tokens ([§9](#9-authentication-jwt)) |
 | `common.exception` | `ApiError`, `GlobalExceptionHandler` ([§10](#10-error-format-and-timeouts)) |
 | `common.http` | `ServiceClients` |
 | `auth.entity.Role`, `auth.dto.UserDto` | the principal every service gets from the token (D1) |
@@ -563,7 +612,7 @@ Kubernetes `http://identity:8080`).
 
 **Behaviour changes in the split:**
 - **Your own role comes from the token.** Lab 1 re-read the caller's role from `users` on every request. Now a
-  token stays valid until it expires (30 min, [§9](#9-authentication-jwt-cookie)), the same trade-off as everywhere
+  token stays valid until it expires (30 min, [§9](#9-authentication-jwt)), the same trade-off as everywhere
   else. The other person's role is still checked live.
 - **No foreign keys to accounts.** `messages.sender_id`/`recipient_id` can't reference `identity.users` across
   schemas (NIT-324). The service checks every recipient with Identity before saving instead. Deleting accounts

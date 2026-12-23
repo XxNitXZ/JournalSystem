@@ -20,6 +20,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Optional;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -32,6 +33,8 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import com.medinexus.medicore.auth.dto.UserDto;
@@ -42,6 +45,7 @@ import com.medinexus.medicore.auth.service.AuthenticationService;
 import com.medinexus.medicore.auth.service.RegistrationService;
 import com.medinexus.medicore.config.CorsConfig;
 import com.medinexus.medicore.config.SecurityConfig;
+import com.medinexus.medicore.security.jwt.FakeKeycloak;
 import com.medinexus.medicore.security.jwt.JwtProperties;
 import com.medinexus.medicore.security.jwt.JwtSecurityConfig;
 import com.medinexus.medicore.security.jwt.JwtTokenService;
@@ -67,6 +71,18 @@ class JwtCookieAuthenticationIntegrationTest {
 
     private static final String PASSWORD = "a secure password";
     private static final String LOGIN = "{\"email\":\"user@example.com\",\"password\":\"a secure password\"}";
+
+    private static final FakeKeycloak KEYCLOAK = new FakeKeycloak();
+
+    @AfterAll
+    static void stopKeycloak() {
+        KEYCLOAK.close();
+    }
+
+    @DynamicPropertySource
+    static void keycloakKeys(DynamicPropertyRegistry registry) {
+        registry.add("medinexus.keycloak.jwk-set-uri", KEYCLOAK::keysUrl);
+    }
 
     @LocalServerPort
     private int port;
@@ -146,6 +162,36 @@ class JwtCookieAuthenticationIntegrationTest {
             assertThat(mediPortalPost(client, "/api/auth/logout", null).statusCode()).isEqualTo(204);
             assertThat(token(cookies)).as("the browser dropped the cookie").isNull();
             assertThat(me(client).statusCode()).isEqualTo(401);
+        }
+    }
+
+    /** NIT-981: a Keycloak user is signed in with the Bearer token only; a cookie would be a second, separate login. */
+    @Test
+    void aKeycloakTokenWorksButNeverGetsACookie() throws Exception {
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            HttpResponse<String> me = send(client, request("/api/auth/me")
+                    .header("Authorization", "Bearer " + KEYCLOAK.token("PATIENT", 42)).GET().build());
+            assertThat(me.statusCode()).isEqualTo(200);
+            assertThat(json.readTree(me.body()).get("id").asLong()).isEqualTo(42);
+            assertThat(me.headers().allValues("set-cookie")).isEmpty();
+
+            HttpResponse<String> noAccount = send(client, request("/api/auth/me").header("Authorization",
+                    "Bearer " + KEYCLOAK.token("PATIENT", 42, claims -> claims.claim("account_id", null))).GET().build());
+            assertThat(noAccount.statusCode()).isEqualTo(401);
+
+            HttpResponse<String> deleted = send(client, request("/api/auth/me")
+                    .header("Authorization", "Bearer " + KEYCLOAK.token("PATIENT", 43)).GET().build());
+            assertThat(deleted.statusCode()).as("no such account").isEqualTo(401);
+        }
+    }
+
+    @Test
+    void theOwnCookieIsStillRenewed() throws Exception {
+        CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
+        try (HttpClient client = browser(cookies)) {
+            mediPortalPost(client, "/api/auth/login", LOGIN);
+            assertThat(me(client).headers().firstValue("set-cookie")).hasValueSatisfying(
+                    value -> assertThat(value).startsWith("medicore_token=ey"));
         }
     }
 

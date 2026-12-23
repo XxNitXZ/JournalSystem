@@ -50,7 +50,6 @@ import com.medinexus.medicore.fhir.support.LocalFhirServer;
 import com.medinexus.medicore.patient.registry.RegisteredPatient;
 import com.medinexus.medicore.patient.registry.RegisteredPatientRepository;
 import com.medinexus.medicore.patient.validation.Personnummer;
-import com.medinexus.medicore.security.jwt.JwtSecurityConfig;
 import com.medinexus.medicore.security.jwt.TestTokens;
 import com.medinexus.medicore.security.jwt.UserClaims;
 
@@ -596,7 +595,7 @@ class ClinicalServiceScenariosTest {
         private static String serviceOf(String authorization) {
             if (authorization == null || !authorization.startsWith("Bearer ")) return null;
             try {
-                Jwt token = new JwtSecurityConfig().jwtDecoder(TestTokens.properties())
+                Jwt token = TestTokens.decoder()
                         .decode(authorization.substring("Bearer ".length()));
                 return "service".equals(token.getClaimAsString("typ")) ? token.getSubject() : null;
             } catch (RuntimeException invalid) {

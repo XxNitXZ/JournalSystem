@@ -49,7 +49,7 @@ public class AuthenticationController {
      */
     @GetMapping("/me")
     public ResponseEntity<UserDto> me(@AuthenticationPrincipal UserDto user, HttpServletResponse response) {
-        return accountTokens.issue(user.id(), response).map(ResponseEntity::ok)
+        return accountTokens.renew(user.id(), response).map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.status(401).build());
     }
 

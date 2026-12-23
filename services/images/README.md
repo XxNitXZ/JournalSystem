@@ -9,7 +9,7 @@ repository; the others are Spring Boot. Architecture: [docs/architecture.md §17
 | Runtime | Node.js 24 LTS, TypeScript (strict), ES modules |
 | Web framework | Fastify 5 with `@fastify/multipart`, `@fastify/swagger` (+ UI) |
 | JPEG decoding | `sharp` (libvips with libjpeg-turbo/mozjpeg, prebuilt), only to check uploads; the bytes are never changed |
-| JWT | `jose` (HS256), rules identical to `services/common` (JwtSecurityConfig, MediCoreClaimsValidator) |
+| JWT | `jose`: Keycloak's tokens (RS256) and MediCore's own (HS256), rules identical to `services/common` (docs/architecture.md §9) |
 | Database | `pg` (node-postgres), schema `images`, user `images_svc`, in the shared `medinexus_db` |
 | Logging | pino (Fastify's logger), cookie and `Authorization` redacted |
 | Tests | `node:test` and Fastify's `app.inject` (in-memory requests, like MockMvc) |
@@ -86,7 +86,7 @@ Also: `/health/live`, `/health/ready`, `/health`, `/openapi.json` and Swagger UI
 | `main` class, `application.properties` | [`src/server.ts`](src/server.ts), [`src/config.ts`](src/config.ts) (environment variables only) |
 | `@SpringBootApplication` wiring, beans | [`src/app.ts`](src/app.ts): `buildApp(deps)` gets every dependency as a parameter (constructor injection by hand) |
 | `@RestController` | [`src/images/imageRoutes.ts`](src/images/imageRoutes.ts) |
-| Spring Security filter + `@PreAuthorize` | [`src/auth/authenticate.ts`](src/auth/authenticate.ts) (an `onRequest` hook), [`src/auth/tokens.ts`](src/auth/tokens.ts) |
+| Spring Security filter + `@PreAuthorize` | [`src/auth/authenticate.ts`](src/auth/authenticate.ts) (an `onRequest` hook), [`src/auth/keycloak.ts`](src/auth/keycloak.ts), [`src/auth/tokens.ts`](src/auth/tokens.ts) |
 | `@ExceptionHandler`, `ApiError` | the error handler in `app.ts`, [`src/errors.ts`](src/errors.ts) |
 | `RestClient` + `ServiceClients` | [`src/clinical/clinicalClient.ts`](src/clinical/clinicalClient.ts) (Clinical C6) |
 | Spring Data repository, HikariCP | [`src/images/imageRepository.ts`](src/images/imageRepository.ts), [`src/db/pool.ts`](src/db/pool.ts) |
@@ -107,6 +107,8 @@ promise that is neither awaited nor handled.
 | `JWT_SECRET` | – (required, ≥ 32 bytes) | The same value as every other service |
 | `IMAGES_DB_PASSWORD` | – (required) | Password of `images_svc` |
 | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` | `localhost`, `5432`, `medinexus_db`, `images_svc` | node-postgres' standard variables (no JDBC URL) |
+| `KEYCLOAK_ISSUER` | `http://localhost/auth/realms/medicore` | Issuer that Keycloak's tokens must name |
+| `KEYCLOAK_JWKS_URL` | `<issuer>/protocol/openid-connect/certs` | Where to fetch Keycloak's public keys |
 | `CLINICAL_URL` | `http://localhost:8092` | Clinical, for C6 |
 | `PORT`, `HOST` | `3000`, `0.0.0.0` | |
 | `LOG_LEVEL` | `info` | |
@@ -151,7 +153,7 @@ stored on failure),
 `retrieval` (who may list and read which images, pagination with equal timestamps, the cursor, the bytes and their
 headers, chunked streaming, the download limits),
 `imageFormat` (the PNG/JPEG checks, damaged compressed JPEG data, the decoder and its limits), `clinicalClient` (C6
-over real HTTP against a fake Clinical: answers, timeouts, the service token), `jwt` (the Java contract), `health`
+over real HTTP against a fake Clinical: answers, timeouts, the service token), `jwt` (the Java contract), `keycloak` (Keycloak's tokens), `health`
 (probes, OpenAPI, log redaction), `migrate` (migration checksums: the recorded V1 checksum, CRLF and mixed line endings
 give the same checksum, every real change, whitespace included, gives another), and two that need something outside
 Node and are **skipped** unless it is configured:

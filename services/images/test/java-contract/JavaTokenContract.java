@@ -24,6 +24,7 @@ import com.medinexus.medicore.auth.entity.Role;
 import com.medinexus.medicore.security.jwt.JwtProperties;
 import com.medinexus.medicore.security.jwt.JwtSecurityConfig;
 import com.medinexus.medicore.security.jwt.JwtTokenService;
+import com.medinexus.medicore.security.jwt.KeycloakProperties;
 import com.medinexus.medicore.security.jwt.UserClaims;
 
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -82,7 +83,8 @@ public class JavaTokenContract {
     }
 
     static void verify() throws Exception {
-        JwtDecoder decoder = new JwtSecurityConfig().jwtDecoder(properties());
+        JwtDecoder decoder = new JwtSecurityConfig().jwtDecoder(properties(),
+                new KeycloakProperties("http://localhost/auth/realms/medicore", null, "medicore-api"));
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         String line;
         while ((line = in.readLine()) != null) {

@@ -44,6 +44,12 @@ spec:
             - name: CLINICAL_URL
               valueFrom:
                 configMapKeyRef: { name: medicore-config, key: CLINICAL_URL }
+            - name: KEYCLOAK_ISSUER
+              valueFrom:
+                configMapKeyRef: { name: medicore-config, key: KEYCLOAK_ISSUER }
+            - name: KEYCLOAK_JWKS_URL
+              valueFrom:
+                configMapKeyRef: { name: medicore-config, key: KEYCLOAK_JWKS_URL }
             - name: IMAGES_DB_PASSWORD
               valueFrom:
                 secretKeyRef: { name: medicore-secrets, key: IMAGES_DB_PASSWORD }

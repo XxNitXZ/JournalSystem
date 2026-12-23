@@ -77,7 +77,9 @@ public class SecurityConfig {
         // AuthenticationManager above for a rejected token and try it as an e-mail and password.
         JwtAuthenticationProvider jwtProvider = new JwtAuthenticationProvider(jwtDecoder);
         jwtProvider.setJwtAuthenticationConverter(principalConverter);
-        AuthenticationManager jwtAuthentication = new ProviderManager(jwtProvider);
+        ProviderManager jwtAuthentication = new ProviderManager(jwtProvider);
+        // Keep the verified token as the credentials: AccountTokenService.renew must see who issued it (NIT-981).
+        jwtAuthentication.setEraseCredentialsAfterAuthentication(false);
         return http
                 .cors(Customizer.withDefaults())
                 .csrf(AbstractHttpConfigurer::disable)

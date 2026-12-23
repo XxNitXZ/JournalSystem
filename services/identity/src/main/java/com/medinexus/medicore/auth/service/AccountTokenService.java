@@ -3,6 +3,9 @@ package com.medinexus.medicore.auth.service;
 import java.util.Optional;
 
 import org.springframework.http.HttpHeaders;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,8 +49,28 @@ public class AccountTokenService {
         String token = tokens.userToken(new UserClaims(user.getId(), user.getEmail(), user.getRole(),
                 user.getGivenName(), user.getFamilyName(), user.getFhirPatientId(), user.getFhirPractitionerId()));
         response.addHeader(HttpHeaders.SET_COOKIE, tokens.tokenCookie(token).toString());
-        return Optional.of(new UserDto(user.getId(), user.getEmail(), user.getRole(), user.getGivenName(),
-                user.getFamilyName()));
+        return Optional.of(toDto(user));
+    }
+
+    /**
+     * Like {@link #issue}, for someone who is already signed in: renews the cookie they signed in with. A user signed in
+     * through Keycloak has no cookie and must not get one, or they would be signed in twice: signing out of Keycloak
+     * would leave the cookie behind (NIT-981). Keycloak renews its own tokens.
+     */
+    @Transactional(readOnly = true)
+    public Optional<UserDto> renew(Long accountId, HttpServletResponse response) {
+        if (!signedInWithKeycloak()) return issue(accountId, response);
+        return accountId == null ? Optional.empty() : users.findById(accountId).map(AccountTokenService::toDto);
+    }
+
+    /** Needs the verified token as the credentials; SecurityConfig keeps it there. */
+    private boolean signedInWithKeycloak() {
+        Authentication current = SecurityContextHolder.getContext().getAuthentication();
+        return current != null && current.getCredentials() instanceof Jwt token && !tokens.isOwnToken(token);
+    }
+
+    private static UserDto toDto(User user) {
+        return new UserDto(user.getId(), user.getEmail(), user.getRole(), user.getGivenName(), user.getFamilyName());
     }
 
     /** Overwrites the token cookie with an expired one. */

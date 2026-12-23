@@ -13,6 +13,8 @@ import type { PatientDirectory } from '../../src/clinical/clinicalClient.ts'
 import { HttpError } from '../../src/errors.ts'
 import type { AnnotationResult, ImageMetadata, ImagePage, ImageRepository, ListPosition, NewAnnotation, NewImage }
   from '../../src/images/imageRepository.ts'
+import { tokenVerifier } from '../../src/auth/keycloak.ts'
+import { KEYCLOAK, keycloakKeys } from './keycloak.ts'
 import { TEST_SECRET } from './tokens.ts'
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -262,7 +264,7 @@ export async function testApp(overrides: Partial<AppDependencies> = {}): Promise
   const patients = new FakePatients('pat-1', 'synthetic-patient-1')
   let n = 0
   const app = await buildApp({
-    jwtSecret: TEST_SECRET,
+    verifyToken: tokenVerifier(TEST_SECRET, KEYCLOAK, keycloakKeys),
     maxImageBytes: MAX_IMAGE_BYTES,
     maxConcurrentUploads: 4,
     maxConcurrentDownloads: 8,

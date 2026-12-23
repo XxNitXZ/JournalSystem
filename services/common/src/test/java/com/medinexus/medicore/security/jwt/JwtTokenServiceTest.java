@@ -23,7 +23,7 @@ class JwtTokenServiceTest {
 
     private final JwtProperties properties = TestTokens.properties();
     private final JwtSecurityConfig config = new JwtSecurityConfig();
-    private final JwtDecoder decoder = config.jwtDecoder(properties);
+    private final JwtDecoder decoder = TestTokens.decoder();
 
     @ParameterizedTest
     @ValueSource(strings = {"", "   ", "too-short-31-bytes-0123456789ab"})

@@ -330,9 +330,9 @@ bash tests/hurl/run-api-tests.sh scenarios       # one or more folders
 
 ## 13. Keycloak (US-03.01: NIT-978, NIT-979)
 
-Keycloak 26.8.4 is the login server: it will keep users and passwords, show the login page and sign the tokens. **Until
-US-04.01 and EPIC-04 are done, MediCore still logs in through Identity (architecture.md §9)**; Keycloak runs beside it
-and has no users yet.
+Keycloak 26.8.4 is the login server: it will keep users and passwords, show the login page and sign the tokens. **The
+services accept its tokens (US-04.01), but MediPortal still logs in through Identity until NIT-1001** (architecture.md
+§9), and Keycloak has no users yet.
 
 | | Address |
 |---|---|
@@ -342,7 +342,8 @@ and has no users yet.
 
 **One issuer, two addresses.** Inside a pod, `localhost` is the pod itself, so a service can't fetch anything from the
 issuer address. It fetches the keys from `keycloak:8080` and only compares `iss` as text. In Spring that means setting
-both `jwk-set-uri` (the address with the keys) and the expected issuer, not `issuer-uri` alone.
+both the address with the keys and the expected issuer, not `issuer-uri` alone. The two are `KEYCLOAK_ISSUER` and
+`KEYCLOAK_JWKS_URL` in the ConfigMap `medicore-config`, and all five services read them (architecture.md §9).
 
 **Data.** Users, passwords and signing keys are in the database `keycloak` in the same PostgreSQL, owned by
 `keycloak_svc`. No other service user may connect to it, and `keycloak_svc` can't read MediCore's schemas. A new

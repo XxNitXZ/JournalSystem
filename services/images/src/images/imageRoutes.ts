@@ -36,6 +36,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { requireUser, signedInUser } from '../auth/authenticate.ts'
+import type { TokenVerifier } from '../auth/keycloak.ts'
 import type { PatientDirectory } from '../clinical/clinicalClient.ts'
 import { HttpError } from '../errors.ts'
 import { DownloadSlots, ImageStream } from './downloads.ts'
@@ -53,7 +54,7 @@ export const DEFAULT_PAGE_SIZE = 50
 export const MAX_PAGE_SIZE = 100
 
 export interface ImageRoutesOptions {
-  jwtSecret: Uint8Array
+  verifyToken: TokenVerifier
   maxConcurrentUploads: number
   maxConcurrentDownloads: number
   images: ImageRepository
@@ -153,7 +154,7 @@ export function imageRoutes(app: FastifyInstance, options: ImageRoutesOptions): 
   const newId = options.newId ?? randomUUID
   let uploadsInProgress = 0
   const downloads = new DownloadSlots(options.maxConcurrentDownloads)
-  const readers = requireUser(options.jwtSecret, ['PATIENT', 'DOCTOR', 'STAFF'])
+  const readers = requireUser(options.verifyToken, ['PATIENT', 'DOCTOR', 'STAFF'])
 
   app.get('/api/images', { onRequest: readers, exposeHeadRoute: false }, async (request) => {
     const user = signedInUser(request)
@@ -212,7 +213,7 @@ export function imageRoutes(app: FastifyInstance, options: ImageRoutesOptions): 
     }
   }
 
-  app.post('/api/images/:id/annotated', { onRequest: requireUser(options.jwtSecret, ANNOTATING_ROLES) }, async (request, reply) => {
+  app.post('/api/images/:id/annotated', { onRequest: requireUser(options.verifyToken, ANNOTATING_ROLES) }, async (request, reply) => {
     const user = signedInUser(request)
     const { id } = request.params as { id: string }
     if (!UUID.test(id)) throw new HttpError(400, 'IMAGE_ID_INVALID')
@@ -249,7 +250,7 @@ export function imageRoutes(app: FastifyInstance, options: ImageRoutesOptions): 
     })
   })
 
-  app.post('/api/images', { onRequest: requireUser(options.jwtSecret, ['DOCTOR', 'STAFF']) }, async (request, reply) => {
+  app.post('/api/images', { onRequest: requireUser(options.verifyToken, ['DOCTOR', 'STAFF']) }, async (request, reply) => {
     const user = signedInUser(request)
     if (!request.isMultipart()) throw new HttpError(415)
     // Bounds memory: each upload in progress may hold one image.

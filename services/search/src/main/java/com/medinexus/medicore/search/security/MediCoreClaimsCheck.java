@@ -2,6 +2,7 @@ package com.medinexus.medicore.search.security;
 
 import java.util.Set;
 
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.eclipse.microprofile.jwt.JsonWebToken;
 
 import io.quarkus.security.AuthenticationFailedException;
@@ -18,6 +19,8 @@ import jakarta.json.JsonString;
  * {@code email}; a service token has {@code typ=service}, {@code role=SERVICE} and a service name as {@code sub}.
  * Anything else gives 401, like a forged token.
  *
+ * <p>Keycloak's tokens have other claims, which {@link KeycloakTokens} has already checked.
+ *
  * <p>smallrye-jwt has already checked the signature, issuer and expiry when this runs. An augmentor is part of
  * authentication, so a failure here is an authentication failure (401), not a missing permission (403).
  */
@@ -26,12 +29,19 @@ public class MediCoreClaimsCheck implements SecurityIdentityAugmentor {
 
     static final Set<String> USER_ROLES = Set.of("PATIENT", "DOCTOR", "STAFF");
 
+    private final String keycloakIssuer;
+
+    public MediCoreClaimsCheck(@ConfigProperty(name = "medicore.keycloak.issuer") String keycloakIssuer) {
+        this.keycloakIssuer = keycloakIssuer;
+    }
+
     @Override
     public Uni<SecurityIdentity> augment(SecurityIdentity identity, AuthenticationRequestContext context) {
         if (identity.isAnonymous() || !(identity.getPrincipal() instanceof JsonWebToken token)) {
             return Uni.createFrom().item(identity);
         }
-        return hasMediCoreShape(token)
+        // The issuer was verified together with the signature, so it can be trusted here.
+        return keycloakIssuer.equals(token.getIssuer()) || hasMediCoreShape(token)
                 ? Uni.createFrom().item(identity)
                 : Uni.createFrom().failure(new AuthenticationFailedException("Unexpected token claims"));
     }

@@ -20,7 +20,6 @@ import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientResponseException;
 
 import com.medinexus.medicore.common.http.ServiceClients;
-import com.medinexus.medicore.security.jwt.JwtSecurityConfig;
 import com.medinexus.medicore.security.jwt.TestTokens;
 import com.sun.net.httpserver.HttpServer;
 
@@ -84,7 +83,7 @@ class ClinicalClientTest {
         assertThat(records.get(0).matches("182003151236")).isTrue();
         assertThat(records.get(1).matches("182003151236")).isFalse();
         String header = authorization.get("GET /internal/patients/registered?personnummer=182003151236");
-        var token = new JwtSecurityConfig().jwtDecoder(TestTokens.properties()).decode(header.substring(7));
+        var token = TestTokens.decoder().decode(header.substring(7));
         assertThat(token.getSubject()).isEqualTo("identity");
         assertThat(token.getClaimAsString("role")).isEqualTo("SERVICE");
     }

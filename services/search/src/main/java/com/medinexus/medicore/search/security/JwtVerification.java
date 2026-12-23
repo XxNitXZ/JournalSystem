@@ -15,12 +15,12 @@ import jakarta.enterprise.inject.Alternative;
 import jakarta.enterprise.inject.Produces;
 
 /**
- * How smallrye-jwt verifies tokens: the same rules as the Spring services' JwtSecurityConfig (docs/architecture.md §9).
+ * How smallrye-jwt verifies MediCore's own tokens (Keycloak's: {@link KeycloakTokens}), with the same rules as the Spring
+ * services' JwtSecurityConfig (docs/architecture.md §9).
  *
  * <ul>
  *   <li>token from the cookie {@code medicore_token} (browser) or an {@code Authorization: Bearer} header (services).
- *       If a request has both, the cookie is used; Spring prefers the header (AuthenticationTest.withBothTheCookieIsUsed
- *       explains why that's accepted);</li>
+ *       If a request has both, the header is used, as in Spring ({@link BearerFirstMechanism});</li>
  *   <li>HS256 signed with {@code JWT_SECRET}, used as its UTF-8 bytes like Spring;</li>
  *   <li>{@code iss=medicore}, expiry with 60 s clock skew;</li>
  *   <li>the role is in the claim {@code role}, not smallrye's default {@code groups}.</li>

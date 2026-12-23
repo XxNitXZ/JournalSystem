@@ -7,6 +7,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { FastifyBaseLogger } from 'fastify'
 import { buildApp, loggerOptions } from './app.ts'
+import { tokenVerifier } from './auth/keycloak.ts'
 import { ClinicalClient } from './clinical/clinicalClient.ts'
 import { loadConfig, toLoggable } from './config.ts'
 import type { Config } from './config.ts'
@@ -42,7 +43,7 @@ async function ping(): Promise<boolean> {
 }
 
 const app = await buildApp({
-  jwtSecret: config.jwtSecret,
+  verifyToken: tokenVerifier(config.jwtSecret, config.keycloak),
   maxImageBytes: config.maxImageBytes,
   maxConcurrentUploads: config.maxConcurrentUploads,
   maxConcurrentDownloads: config.maxConcurrentDownloads,

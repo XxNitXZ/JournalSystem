@@ -6,6 +6,8 @@ import java.time.Instant;
 import org.springframework.http.ResponseCookie;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
@@ -90,6 +92,11 @@ public class JwtTokenService {
     /** Overwrites the token cookie with an empty, already expired one (logout). */
     public ResponseCookie clearedCookie() {
         return cookie("", 0);
+    }
+
+    /** Whether MediCore signed this verified token itself; false for Keycloak's. */
+    public boolean isOwnToken(Jwt token) {
+        return properties.issuer().equals(token.getClaimAsString(JwtClaimNames.ISS));
     }
 
     public String cookieName() {

@@ -48,7 +48,7 @@ public class JournalAccessController {
     @GetMapping("/api/journal-access/me")
     public JournalAccessStatusDto myStatus(@AuthenticationPrincipal UserDto principal, HttpServletResponse response) {
         JournalAccessStatusDto status = service.statusFor(principal);
-        accountTokens.issue(principal.id(), response);
+        accountTokens.renew(principal.id(), response);
         return status;
     }
 

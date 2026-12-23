@@ -25,7 +25,6 @@ import org.springframework.web.client.RestClientResponseException;
 import com.medinexus.medicore.auth.entity.Role;
 import com.medinexus.medicore.common.http.ServiceClients;
 import com.medinexus.medicore.identityapi.IdentityClient.DirectoryUser;
-import com.medinexus.medicore.security.jwt.JwtSecurityConfig;
 import com.medinexus.medicore.security.jwt.TestTokens;
 import com.sun.net.httpserver.HttpServer;
 
@@ -96,7 +95,7 @@ class IdentityClientTest {
             assertThat(call.query()).isEqualTo("ids=3,4,6");
             assertThat(call.authorization()).startsWith("Bearer ");
             String token = call.authorization().substring("Bearer ".length());
-            var decoded = new JwtSecurityConfig().jwtDecoder(TestTokens.properties()).decode(token);
+            var decoded = TestTokens.decoder().decode(token);
             assertThat(decoded.getSubject()).isEqualTo("messaging");
             assertThat(decoded.getClaimAsString("role")).isEqualTo("SERVICE");
         });

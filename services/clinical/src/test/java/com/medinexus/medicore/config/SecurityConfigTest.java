@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -39,6 +40,8 @@ import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -48,6 +51,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.medinexus.medicore.auth.dto.UserDto;
 import com.medinexus.medicore.auth.entity.Role;
 import com.medinexus.medicore.common.exception.GlobalExceptionHandler;
+import com.medinexus.medicore.security.jwt.FakeKeycloak;
 import com.medinexus.medicore.security.jwt.JwtProperties;
 import com.medinexus.medicore.security.jwt.JwtSecurityConfig;
 import com.medinexus.medicore.security.jwt.JwtTokenService;
@@ -102,8 +106,43 @@ class SecurityConfigTest {
         }
     }
 
+    private static final FakeKeycloak KEYCLOAK = new FakeKeycloak();
+
+    @AfterAll
+    static void stopKeycloak() {
+        KEYCLOAK.close();
+    }
+
+    @DynamicPropertySource
+    static void keycloakKeys(DynamicPropertyRegistry registry) {
+        registry.add("medinexus.keycloak.jwk-set-uri", KEYCLOAK::keysUrl);
+    }
+
     @Autowired
     private MockMvc mvc;
+
+    /** NIT-981, NIT-1019: the same principal and role rules as with MediCore's own token; the id is account_id. */
+    @Test
+    void aKeycloakTokenGivesTheSamePrincipalAndRoleRules() throws Exception {
+        mvc.perform(get("/api/patients/me").header("Authorization", "Bearer " + KEYCLOAK.token("PATIENT", 42)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(42))
+                .andExpect(jsonPath("$.email").value("anna@example.test"))
+                .andExpect(jsonPath("$.authorities").value("ROLE_PATIENT"))
+                .andExpect(jsonPath("$.credentials").value("jwt:42"));
+        mvc.perform(get("/api/patients/me").header("Authorization", "Bearer " + KEYCLOAK.token("DOCTOR", 42)))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/practitioners").header("Authorization", "Bearer " + KEYCLOAK.token("PATIENT", 42)))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/internal/patients/registered")
+                .header("Authorization", "Bearer " + KEYCLOAK.token("DOCTOR", 42))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void aKeycloakTokenWithoutAccountIdGives401() throws Exception {
+        mvc.perform(get("/api/patients/me").header("Authorization",
+                "Bearer " + KEYCLOAK.token("PATIENT", 42, claims -> claims.claim("account_id", null))))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.status").value(401));
+    }
 
     private static String userToken(Role role) {
         return TestTokens.tokens().userToken(new UserClaims(42L, "user@example.com", role, "Anna", "Testsson",

@@ -54,18 +54,15 @@ class AuthenticationTest {
         given().header("Authorization", "Bearer " + TestTokens.user("STAFF")).when().get(SEARCH).then().statusCode(200);
     }
 
-    /**
-     * With both a cookie and a Bearer header, smallrye-jwt uses the cookie (it reads Authorization only when there is
-     * no cookie). Spring's CookieBearerTokenResolver prefers the header. Accepted difference: browsers send only the
-     * cookie and services only the header, and whichever token is used must pass every check. This test pins the
-     * behaviour so a change is noticed.
-     */
+    /** Like Spring and Images: a cookie left from the old login never overrides a Keycloak token (NIT-985). */
     @Test
-    void withBothTheCookieIsUsed() {
-        given().header("Authorization", "Bearer abc.def.ghi")
-                .cookie(TestTokens.COOKIE, TestTokens.user("DOCTOR")).when().get(SEARCH).then().statusCode(200);
+    void withBothTheBearerHeaderIsUsed() {
         given().header("Authorization", "Bearer " + TestTokens.user("DOCTOR"))
-                .cookie(TestTokens.COOKIE, "abc.def.ghi").when().get(SEARCH).then().statusCode(401);
+                .cookie(TestTokens.COOKIE, "abc.def.ghi").when().get(SEARCH).then().statusCode(200);
+        given().header("Authorization", "Bearer " + TestTokens.user("PATIENT"))
+                .cookie(TestTokens.COOKIE, TestTokens.user("DOCTOR")).when().get(SEARCH).then().statusCode(403);
+        given().header("Authorization", "Bearer abc.def.ghi")
+                .cookie(TestTokens.COOKIE, TestTokens.user("DOCTOR")).when().get(SEARCH).then().statusCode(401);
     }
 
     /** An Authorization header with another scheme isn't a token: the cookie is used, as in Spring. */

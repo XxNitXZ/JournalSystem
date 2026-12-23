@@ -37,6 +37,10 @@ configMapGenerator:
       - IDENTITY_URL=http://identity:8080
       - CLINICAL_URL=http://clinical:8080
       - FHIR_BASE_URL=https://hapi-fhir.app.cloud.cbh.kth.se/fhir
+      # User tokens from Keycloak (NIT-981). The issuer is only compared as text: it is the browser's address, which a
+      # pod can't open. The public keys come from the second address (docs/kubernetes.md §13).
+      - KEYCLOAK_ISSUER=http://localhost/auth/realms/medicore
+      - KEYCLOAK_JWKS_URL=http://keycloak:8080/auth/realms/medicore/protocol/openid-connect/certs
       # Plain http on localhost, so the cookie can't require HTTPS.
       - JWT_COOKIE_SECURE=false
   # Connection settings of the Images service (Node.js, NIT-868), in node-postgres' own PG* variables instead of a

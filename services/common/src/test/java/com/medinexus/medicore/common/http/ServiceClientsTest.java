@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientResponseException;
 
-import com.medinexus.medicore.security.jwt.JwtSecurityConfig;
 import com.medinexus.medicore.security.jwt.TestTokens;
 import com.sun.net.httpserver.HttpServer;
 
@@ -67,7 +66,7 @@ class ServiceClientsTest {
 
         assertThat(body).contains("ok");
         assertThat(authorization.get()).startsWith("Bearer ");
-        var token = new JwtSecurityConfig().jwtDecoder(TestTokens.properties())
+        var token = TestTokens.decoder()
                 .decode(authorization.get().substring("Bearer ".length()));
         assertThat(token.getSubject()).isEqualTo("messaging");
         assertThat(token.getClaimAsString("role")).isEqualTo("SERVICE");

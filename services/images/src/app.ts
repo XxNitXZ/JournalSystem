@@ -1,13 +1,14 @@
 // Builds the Fastify application without starting it (NIT-341). server.ts starts it with real dependencies; the
 // tests build it with fakes and call it in memory with app.inject (no port, no network), much like MockMvc.
 //
-// Everything the app needs comes in as a parameter (dependency injection by hand): the JWT key, the image
+// Everything the app needs comes in as a parameter (dependency injection by hand): the token check, the image
 // repository, the patient directory (Clinical) and the readiness check.
 import multipart from '@fastify/multipart'
 import swagger from '@fastify/swagger'
 import swaggerUi from '@fastify/swagger-ui'
 import Fastify from 'fastify'
 import type { FastifyError, FastifyInstance, FastifyServerOptions } from 'fastify'
+import type { TokenVerifier } from './auth/keycloak.ts'
 import type { PatientDirectory } from './clinical/clinicalClient.ts'
 import { apiError, HttpError } from './errors.ts'
 import { healthRoutes } from './health/healthRoutes.ts'
@@ -18,7 +19,8 @@ import { uploadLimits } from './images/uploadForm.ts'
 import { openApiDocument } from './openapi.ts'
 
 export interface AppDependencies {
-  jwtSecret: Uint8Array
+  /** Checks a request's token: Keycloak's or MediCore's own. */
+  verifyToken: TokenVerifier
   maxImageBytes: number
   maxConcurrentUploads: number
   maxConcurrentDownloads: number
@@ -93,7 +95,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
 
   healthRoutes(app, { isReady: deps.isReady })
   const routeOptions = {
-    jwtSecret: deps.jwtSecret,
+    verifyToken: deps.verifyToken,
     maxConcurrentUploads: deps.maxConcurrentUploads,
     maxConcurrentDownloads: deps.maxConcurrentDownloads,
     images: deps.images,

@@ -59,7 +59,7 @@
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-hibernate-validator</artifactId>
         </dependency>
-        <!-- Verifies MediCore's HS256 JWT (cookie medicore_token or Bearer header) and enables @RolesAllowed. -->
+        <!-- Verifies the JWT (Keycloak's, or MediCore's own) and enables @RolesAllowed. -->
         <dependency>
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-smallrye-jwt</artifactId>

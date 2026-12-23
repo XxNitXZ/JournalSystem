@@ -1,6 +1,8 @@
 // Settings from environment variables, read once at startup (the Node counterpart of application.properties with
 // ${ENV} placeholders). Nothing secret is ever logged: toLoggable() leaves the secrets out.
 
+import type { KeycloakConfig } from './auth/keycloak.ts'
+
 export interface DatabaseConfig {
   host: string
   port: number
@@ -21,6 +23,8 @@ export interface Config {
   logLevel: string
   /** HS256 key: the UTF-8 bytes of JWT_SECRET, exactly like JwtSecurityConfig.signingKey in services/common. */
   jwtSecret: Uint8Array
+  /** User tokens from Keycloak: required issuer and audience, and where to fetch the public keys. */
+  keycloak: KeycloakConfig
   /** `sub` of the service tokens this service signs for /internal/** calls. */
   serviceName: string
   clinicalUrl: string
@@ -67,11 +71,15 @@ export function loadConfig(env: Env = process.env): Config {
   }
   const clinicalUrl = text(env, 'CLINICAL_URL', 'http://localhost:8092').replace(/\/+$/, '')
   if (!/^https?:\/\/[^/\s]+$/.test(clinicalUrl)) throw new Error('CLINICAL_URL must be an http(s) base URL')
+  const keycloakIssuer = text(env, 'KEYCLOAK_ISSUER', 'http://localhost/auth/realms/medicore')
+  const jwksUrl = text(env, 'KEYCLOAK_JWKS_URL', `${keycloakIssuer}/protocol/openid-connect/certs`)
+  if (!URL.canParse(jwksUrl) || !/^https?:/.test(jwksUrl)) throw new Error('KEYCLOAK_JWKS_URL must be an http(s) URL')
   return {
     host: text(env, 'HOST', '0.0.0.0'),
     port: integer(env, 'PORT', 3000, 1, 65535),
     logLevel: text(env, 'LOG_LEVEL', 'info'),
     jwtSecret,
+    keycloak: { issuer: keycloakIssuer, jwksUrl, audience: 'medicore-api' },
     serviceName: 'images',
     clinicalUrl,
     clinicalConnectTimeoutMs: integer(env, 'CLINICAL_CONNECT_TIMEOUT_MS', 3000, 1, 60000),

@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.web.servlet.MvcResult;
 
 import jakarta.servlet.http.Cookie;
@@ -22,6 +23,16 @@ public final class TestTokens {
 
     public static JwtProperties properties() {
         return new JwtProperties(SECRET, Duration.ofMinutes(30), Duration.ofSeconds(60), COOKIE, "medicore", false);
+    }
+
+    /** The decoder every service uses. No Keycloak runs at the default address in these tests; see FakeKeycloak. */
+    public static JwtDecoder decoder() {
+        return decoder("http://localhost:1/no-keycloak");
+    }
+
+    public static JwtDecoder decoder(String keysUrl) {
+        return new JwtSecurityConfig().jwtDecoder(properties(),
+                new KeycloakProperties(FakeKeycloak.ISSUER, keysUrl, FakeKeycloak.AUDIENCE));
     }
 
     /** A token service that signs with the test key, as of {@code now}. */

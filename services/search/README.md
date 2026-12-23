@@ -24,8 +24,12 @@ MediCore error format. The OpenAPI document is at `/q/openapi`; health at `/q/he
 
 ## Security
 
-- Login: the same HS256 JWT as the Spring services (cookie `medicore_token` or `Authorization: Bearer`), `iss=medicore`,
-  60 s clock skew, the role in the claim `role` (`security/JwtVerification.java`, `security/MediCoreClaimsCheck.java`).
+- Login: the same two kinds of token as the Spring services ([architecture.md §9](../../docs/architecture.md)), 60 s clock
+  skew. With both a Bearer header and a cookie, the header is used (`security/BearerFirstMechanism.java`).
+  - Keycloak's: RS256, issuer, audience, `account_id` and role (`security/KeycloakTokens.java`; settings
+    `KEYCLOAK_ISSUER`, `KEYCLOAK_JWKS_URL`).
+  - MediCore's own: HS256, `iss=medicore`, cookie `medicore_token` or Bearer, the role in the claim `role`
+    (`security/JwtVerification.java`, `security/MediCoreClaimsCheck.java`).
 - `JWT_SECRET` is required and must be at least 32 bytes, or the service does not start (`security/JwtSecretCheck.java`).
 - To call Clinical (C5) it signs a fresh 60-second service token (`sub=search`, `role=SERVICE`) per call
   (`security/ServiceTokens.java`); Clinical accepts only service tokens on `/internal/**`.

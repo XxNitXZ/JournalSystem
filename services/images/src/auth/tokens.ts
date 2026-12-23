@@ -1,4 +1,4 @@
-// MediCore's JWT contract in Node (NIT-341), the same rules as the Spring services (docs/architecture.md §9):
+// MediCore's own JWTs in Node (NIT-341; Keycloak's are in keycloak.ts), the same rules as the Spring services (docs/architecture.md §9):
 //
 // - services/common JwtSecurityConfig: HS256 only, key = the UTF-8 bytes of JWT_SECRET (not base64-decoded).
 // - Spring Security's JwtValidators.createDefaultWithIssuer("medicore"): the `typ` header is absent or "JWT"
@@ -69,31 +69,19 @@ function numericDate(claims: Record<string, unknown>, name: string): number | un
   return Math.trunc(value)
 }
 
-/**
- * Verifies a token the way every Spring service does and returns its principal. Throws InvalidTokenError for a forged,
- * expired, malformed or wrongly shaped token.
- */
-export async function verifyToken(token: string, key: Uint8Array, now: Date = new Date()): Promise<Principal> {
-  let header: Record<string, unknown>
-  let claims: Record<string, unknown>
-  try {
-    const verified = await compactVerify(token, key, { algorithms: ['HS256'] })
-    header = verified.protectedHeader
-    const parsed: unknown = JSON.parse(decoder.decode(verified.payload))
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new InvalidTokenError('payload')
-    claims = parsed as Record<string, unknown>
-  } catch (failure) {
-    if (failure instanceof InvalidTokenError) throw failure
-    throw new InvalidTokenError('signature or format')
-  }
+export function parsePayload(payload: Uint8Array): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(decoder.decode(payload))
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new InvalidTokenError('payload')
+  return parsed as Record<string, unknown>
+}
 
+/** What Spring checks on every token, whoever issued it: the `typ` header, `exp`, `nbf` and `iat`. */
+export function checkHeaderAndTimes(header: Record<string, unknown>, claims: Record<string, unknown>, now: Date): void {
   // JwtTypeValidator.jwt(): no `typ` header, or "JWT" in any case.
   const typ = header.typ
   if (typ !== undefined && !(typeof typ === 'string' && (typ.trim() === '' || typ.toUpperCase() === 'JWT'))) {
     throw new InvalidTokenError('typ header')
   }
-  // JwtIssuerValidator.
-  if (claims.iss !== ISSUER) throw new InvalidTokenError('issuer')
   // JwtTimestampValidator (60 s skew); MediCoreClaimsValidator requires exp.
   const exp = numericDate(claims, 'exp')
   const nbf = numericDate(claims, 'nbf')
@@ -103,6 +91,27 @@ export async function verifyToken(token: string, key: Uint8Array, now: Date = ne
   if (iat !== undefined && exp <= iat) throw new InvalidTokenError('expires before it was issued')
   if (now.getTime() - CLOCK_SKEW_MS > exp * 1000) throw new InvalidTokenError('expired')
   if (nbf !== undefined && now.getTime() + CLOCK_SKEW_MS < nbf * 1000) throw new InvalidTokenError('not yet valid')
+}
+
+/**
+ * Verifies one of MediCore's own tokens the way every Spring service does and returns its principal. Throws InvalidTokenError for a forged,
+ * expired, malformed or wrongly shaped token.
+ */
+export async function verifyToken(token: string, key: Uint8Array, now: Date = new Date()): Promise<Principal> {
+  let header: Record<string, unknown>
+  let claims: Record<string, unknown>
+  try {
+    const verified = await compactVerify(token, key, { algorithms: ['HS256'] })
+    header = verified.protectedHeader
+    claims = parsePayload(verified.payload)
+  } catch (failure) {
+    if (failure instanceof InvalidTokenError) throw failure
+    throw new InvalidTokenError('signature or format')
+  }
+
+  // JwtIssuerValidator.
+  if (claims.iss !== ISSUER) throw new InvalidTokenError('issuer')
+  checkHeaderAndTimes(header, claims, now)
 
   // MediCoreClaimsValidator.
   if (claims.sub !== undefined && typeof claims.sub !== 'string') throw new InvalidTokenError('subject type')

@@ -66,6 +66,8 @@ class SecurityRouteAccessTest {
 
     @BeforeEach
     void accountExists() {
+        when(accountTokens.renew(eq(42L), any())).thenAnswer(call -> Optional.of(
+                new UserDto(42L, "user@example.com", currentRole)));
         when(accountTokens.issue(eq(42L), any())).thenAnswer(call -> Optional.of(
                 new UserDto(42L, "user@example.com", currentRole)));
     }

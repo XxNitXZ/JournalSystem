@@ -1,6 +1,6 @@
 // Finding and checking the caller of a request (NIT-341), like Spring Security in the Java services:
 //
-// 1. CookieBearerTokenResolver: an `Authorization: Bearer` header first (service calls), otherwise the first
+// 1. CookieBearerTokenResolver: an `Authorization: Bearer` header first (Keycloak users, service calls), otherwise the first
 //    non-blank `medicore_token` cookie (the browser), taken as it is (no URL decoding, like the servlet container).
 //    Spring's DefaultBearerTokenResolver ignores other schemes (e.g. Basic) but rejects a malformed Bearer value
 //    with 401.
@@ -11,7 +11,9 @@
 // never gets as far as the multipart parser or the database.
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import { HttpError } from '../errors.ts'
-import { InvalidTokenError, verifyToken } from './tokens.ts'
+import { KeysUnavailableError } from './keycloak.ts'
+import type { TokenVerifier } from './keycloak.ts'
+import { InvalidTokenError } from './tokens.ts'
 import type { Principal, UserPrincipal, UserRole } from './tokens.ts'
 
 export const TOKEN_COOKIE = 'medicore_token'
@@ -50,14 +52,15 @@ function tokenCookie(header: string | undefined): string | null {
 }
 
 /** An onRequest hook: only a signed-in user with one of `roles` passes. */
-export function requireUser(key: Uint8Array, roles: readonly UserRole[]) {
+export function requireUser(verify: TokenVerifier, roles: readonly UserRole[]) {
   return async function checkUser(request: FastifyRequest, _reply: FastifyReply): Promise<void> {
     let principal: Principal
     try {
       const token = resolveToken(request)
       if (token === null) throw new HttpError(401)
-      principal = await verifyToken(token, key)
+      principal = await verify(token)
     } catch (failure) {
+      if (failure instanceof KeysUnavailableError) request.log.warn('Keycloak\'s public keys could not be read; its tokens are refused')
       if (failure instanceof InvalidTokenError) throw new HttpError(401)
       throw failure
     }

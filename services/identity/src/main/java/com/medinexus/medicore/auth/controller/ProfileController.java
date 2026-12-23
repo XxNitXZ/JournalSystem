@@ -62,7 +62,7 @@ public class ProfileController {
             @RequestBody Map<String, Object> body, HttpServletResponse response) {
         ProfileService.ContactChange change = profileService.updateContact(principal, ProfileUpdateRequest.from(body));
         // The e-mail may have changed, and it is a token claim: issue a new token with the stored values.
-        accountTokens.issue(change.principal().id(), response);
+        accountTokens.renew(change.principal().id(), response);
         return change.profile();
     }
 

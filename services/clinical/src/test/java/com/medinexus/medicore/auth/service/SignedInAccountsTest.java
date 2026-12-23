@@ -14,7 +14,6 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import com.medinexus.medicore.auth.dto.UserDto;
 import com.medinexus.medicore.auth.entity.Role;
 import com.medinexus.medicore.security.jwt.JwtPrincipalConverter;
-import com.medinexus.medicore.security.jwt.JwtSecurityConfig;
 import com.medinexus.medicore.security.jwt.TestTokens;
 import com.medinexus.medicore.security.jwt.UserClaims;
 
@@ -24,7 +23,7 @@ import com.medinexus.medicore.security.jwt.UserClaims;
  */
 class SignedInAccountsTest {
 
-    private final JwtDecoder decoder = new JwtSecurityConfig().jwtDecoder(TestTokens.properties());
+    private final JwtDecoder decoder = TestTokens.decoder();
     private final SignedInAccounts accounts = new SignedInAccounts();
 
     @AfterEach

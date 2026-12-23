@@ -84,7 +84,7 @@ class JournalAccessControllerTest {
         mvc.perform(get("/api/journal-access/me").with(as(Role.PATIENT)))
                 .andExpect(status().isOk()).andExpect(content().json("{\"status\":\"PENDING\"}", true));
         // Reading the status renews the token, so an approval takes effect without signing in again.
-        org.mockito.Mockito.verify(accountTokens).issue(org.mockito.ArgumentMatchers.eq(42L),
+        org.mockito.Mockito.verify(accountTokens).renew(org.mockito.ArgumentMatchers.eq(42L),
                 org.mockito.ArgumentMatchers.any());
     }
 
