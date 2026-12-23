@@ -357,7 +357,7 @@ Keycloak pod therefore continues where the old one stopped; `reset -Data` delete
 - Realm roles `PATIENT`, `DOCTOR`, `STAFF`, in the token under `realm_access.roles`.
 - The client `mediportal`: public (a browser can't keep a secret), only authorization code with PKCE (S256). Allowed
   to log in from: `http://localhost` and Vite's `http://localhost:5173`. Keycloak ignores the port for `localhost`, so
-  any program on this computer could start a login; the cloud version (NIT-1089) must list its exact https address.
+  any program on this computer could start a login; the cloud version allows only its exact https address ([cloud.md](cloud.md)).
 - The client `identity`: Identity's own login (a service account), which may manage users and nothing else. Its secret is
   `KEYCLOAK_IDENTITY_SECRET` in `k8s/secrets.env`; the file only has a placeholder that Keycloak fills in at import. The
   import leaves one user, `service-account-identity`.

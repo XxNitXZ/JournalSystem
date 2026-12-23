@@ -19,6 +19,8 @@ logs/
 !.env.example
 # Kubernetes secret values (NIT-360); k8s/secrets.env.example is the committed template
 k8s/secrets.env
+# Passwords and upload files for cbhcloud, written by cloud/prepare.mjs (NIT-1089)
+cloud/generated/
 *.secret
 *.secrets
 *.key

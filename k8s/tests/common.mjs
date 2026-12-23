@@ -153,10 +153,10 @@ export const jwtSecret = () => secret('JWT_SECRET')
 // ---------------------------------------------------------------- the synthetic accounts' Keycloak users (NIT-1002)
 
 /** Calls Keycloak's admin API as Identity's own client, which may only manage users. */
-export async function keycloakAdmin() {
+export async function keycloakAdmin(clientSecret = secret('KEYCLOAK_IDENTITY_SECRET')) {
   const answer = await fetch(`${KEYCLOAK}/realms/medicore/protocol/openid-connect/token`, { method: 'POST',
-    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: 'identity', client_secret: secret('KEYCLOAK_IDENTITY_SECRET') }) })
-  if (!answer.ok) throw new Error(`Keycloak refused the client "identity" (HTTP ${answer.status}): import the realm again, see docs/kubernetes.md §13`)
+    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: 'identity', client_secret: clientSecret }) })
+  if (!answer.ok) throw new Error(`Keycloak refused the client "identity" (HTTP ${answer.status}): its secret differs from the one in this computer's secrets.env, or the realm is older than the client. See docs/kubernetes.md §13, for cbhcloud docs/cloud.md`)
   const { access_token: token } = await answer.json()
   return async (method, path, body) => {
     const res = await fetch(`${KEYCLOAK}/admin/realms/medicore${path}`, { method,

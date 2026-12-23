@@ -32,6 +32,11 @@ Needs Docker, kind and kubectl. Windows PowerShell:
 macOS / Linux: the same scripts with `.sh`, run with `bash` (`bash k8s/cluster-up.sh`, `bash k8s/deploy.sh`). Full guide
 with troubleshooting and the verification tests: [docs/kubernetes.md](docs/kubernetes.md) and [k8s/README.md](k8s/README.md).
 
+## Cloud (cbhcloud)
+
+PostgreSQL and Keycloak run as cbhcloud Deployments (NIT-991, NIT-1089). Setup, checks and pitfalls:
+[docs/cloud.md](docs/cloud.md).
+
 ## Tests
 
 | What | Command |

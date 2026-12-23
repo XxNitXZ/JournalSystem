@@ -8,7 +8,7 @@ import Keycloak, { type KeycloakLoginOptions } from 'keycloak-js'
  * hidden frame then asks Keycloak for new ones, which works as long as Keycloak's own login session lasts.
  */
 
-/** Where the browser finds Keycloak: behind the same Ingress as MediPortal. The cloud address comes with NIT-1089. */
+/** Where the browser finds Keycloak: behind the same Ingress as MediPortal. In the cloud it has its own address (docs/cloud.md). */
 const KEYCLOAK_URL: string = import.meta.env.VITE_KEYCLOAK_URL || 'http://localhost/auth'
 
 /** Renew the token when it is valid for less than this. */

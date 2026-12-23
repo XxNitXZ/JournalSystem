@@ -7,7 +7,8 @@ import { createHash, randomBytes } from 'node:crypto'
 export const KEYCLOAK = (process.env.MEDICORE_KEYCLOAK_URL || 'http://localhost/auth').replace(/\/+$/, '')
 const OPENID = `${KEYCLOAK}/realms/medicore/protocol/openid-connect`
 const CLIENT = 'mediportal'
-const REDIRECT = 'http://localhost/login'
+/** A page Keycloak may send the user back to. MEDICORE_PORTAL_URL overrides MediPortal's address. */
+const REDIRECT = `${(process.env.MEDICORE_PORTAL_URL || 'http://localhost').replace(/\/+$/, '')}/login`
 
 const post = (url, fields, headers = {}) => fetch(url, { method: 'POST', redirect: 'manual', headers,
   body: new URLSearchParams(fields) })
