@@ -1,0 +1,217 @@
+# Builds and tests every MediCore component (Lab 3, US-01.01 and US-01.02). Each job writes a test summary on the run's
+# page and uploads its full reports. The branch rule on main requires the four job names: renaming one blocks merges.
+#
+# Runs on pull requests to dev and main, and on every push to main (a merge is a push). Jobs that publish or deploy
+# must only run for main, never for a pull request: give them `if: github.event_name == 'push'`.
+# The Lab 1 monolith (services/monolith) is deliberately not built or tested.
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [main]
+
+# The workflow only reads the code. A job that needs more asks for it itself.
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Naming bash turns on pipefail, so a failing command before a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  spring:
+    name: Identity, Clinical, Messaging
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # A temporary, empty Postgres that only exists while this job runs, so its passwords are not secrets.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: medinexus
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: medinexus_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U medinexus -d medinexus_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    # The database tests skip themselves unless DB_URL is exactly this test database and the passwords are set.
+    env:
+      DB_URL: jdbc:postgresql://localhost:5432/medinexus_test
+      IDENTITY_DB_PASSWORD: ci-only-identity
+      CLINICAL_DB_PASSWORD: ci-only-clinical
+      MESSAGING_DB_PASSWORD: ci-only-messaging
+      MODULES: services/common,services/identity,services/clinical,services/messaging
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build
+        run: ./mvnw --batch-mode --no-transfer-progress -pl "$MODULES" -DskipTests package
+      - name: Create the schemas and service users
+        env:
+          PGPASSWORD: ci-only
+        run: >-
+          psql -h localhost -U medinexus -d medinexus_test
+          -v identity_password="$IDENTITY_DB_PASSWORD"
+          -v clinical_password="$CLINICAL_DB_PASSWORD"
+          -v messaging_password="$MESSAGING_DB_PASSWORD"
+          -f infrastructure/database/init-schemas.sql
+      # --fail-at-end: a failing test in one service doesn't hide the results of the others. If common fails, the three
+      # services are not tested, because they depend on it.
+      - name: Run the tests
+        id: tests
+        run: ./mvnw --batch-mode --no-transfer-progress --fail-at-end -pl "$MODULES" test
+      - name: Test summary
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        run: >-
+          node .github/scripts/test-summary.mjs
+          Common=services/common/target/surefire-reports
+          Identity=services/identity/target/surefire-reports
+          Clinical=services/clinical/target/surefire-reports
+          Messaging=services/messaging/target/surefire-reports
+      - name: Upload the test reports
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-spring
+          path: services/*/target/surefire-reports/TEST-*.xml
+
+  search:
+    name: Search
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      # Not a module of the root pom.xml (Quarkus and Spring Boot versions clash), so it is built on its own.
+      - name: Build
+        run: ./mvnw --batch-mode --no-transfer-progress -f services/search -DskipTests package
+      - name: Run the tests
+        id: tests
+        run: ./mvnw --batch-mode --no-transfer-progress -f services/search test
+      - name: Test summary
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        run: node .github/scripts/test-summary.mjs Search=services/search/target/surefire-reports
+      - name: Upload the test reports
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-search
+          path: services/search/target/surefire-reports/TEST-*.xml
+
+  images:
+    name: Images
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: medinexus
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: medinexus_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U medinexus -d medinexus_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      IMAGES_DB_PASSWORD: ci-only-images
+    defaults:
+      run:
+        working-directory: services/images
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: services/images/package-lock.json
+      - run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Lint
+        run: npm run lint
+      - name: Create the schema and service user
+        env:
+          PGPASSWORD: ci-only
+        run: psql -h localhost -U medinexus -d medinexus_test -f ../../infrastructure/database/provision-images.sql
+      # NODE_OPTIONS adds a JUnit report next to the normal output, so the command is the same `npm test` as locally.
+      - name: Run the tests
+        id: tests
+        env:
+          PGHOST: localhost
+          PGPORT: '5432'
+          PGDATABASE: medinexus_test
+          PGUSER: images_svc
+          NODE_OPTIONS: >-
+            --test-reporter=spec --test-reporter-destination=stdout
+            --test-reporter=junit --test-reporter-destination=${{ runner.temp }}/junit.xml
+        run: npm test
+      # The Java contract test needs compiled Java classes, and goes away with the shared JWT secret (Keycloak, EPIC-06).
+      - name: Test summary
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        run: >-
+          node "$GITHUB_WORKSPACE/.github/scripts/test-summary.mjs"
+          --allow-skip="Node and the Java JwtDecoder accept and reject the same tokens"
+          Images="$RUNNER_TEMP/junit.xml"
+      - name: Upload the test reports
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-images
+          path: ${{ runner.temp }}/junit.xml
+
+  mediportal:
+    name: MediPortal
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: MediPortal
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: MediPortal/package-lock.json
+      - run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Lint
+        run: npm run lint
+      # NODE_OPTIONS adds a JUnit report next to the normal output, so the command is the same `npm test` as locally.
+      - name: Run the tests
+        id: tests
+        env:
+          NODE_OPTIONS: >-
+            --test-reporter=spec --test-reporter-destination=stdout
+            --test-reporter=junit --test-reporter-destination=${{ runner.temp }}/junit.xml
+        run: npm test
+      - name: Test summary
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        run: >-
+          node "$GITHUB_WORKSPACE/.github/scripts/test-summary.mjs"
+          MediPortal="$RUNNER_TEMP/junit.xml"
+      - name: Upload the test reports
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-mediportal
+          path: ${{ runner.temp }}/junit.xml
